@@ -299,8 +299,9 @@ function orderTotals(o, items, settings){
   discount=Math.min(Math.max(discount,0),subtotal);
   var taxable=subtotal-discount;
   var gst=settings.gstEnabled ? taxable*settings.gstRate/100 : 0;
-  var computed=Math.round(taxable+gst);
-  return {subtotal:subtotal, discount:discount, gst:gst,
+  var tip=Math.max(0,num(pick(o,["tip","tipAmount"])));
+  var computed=Math.round(taxable+gst+tip);
+  return {subtotal:subtotal, discount:discount, gst:gst, tip:tip,
     total: items.length>0 ? computed : num(o.total, computed)};
 }
 function parseOrders(p, settings){
@@ -315,7 +316,7 @@ function parseOrders(p, settings){
       label:str(pick(o,["tableName","label","name"]), parcel?"Parcel":"Table"),
       parcel:parcel, status:(st==="billready"?"billready":"open"), items:items,
       itemCount:items.reduce(function(s,i){return s+i.qty;},0),
-      subtotal:t.subtotal, discount:t.discount, gst:t.gst, total:t.total,
+      subtotal:t.subtotal, discount:t.discount, gst:t.gst, tip:t.tip, total:t.total,
       createdAt:ts(pick(o,["createdAt","openedAt","startedAt","ts"])) };
   }).filter(function(o){ return o.itemCount>0 || o.total>0 || o.status==="billready"; });
 }
@@ -323,7 +324,8 @@ function parseBills(p){
   return arr(p.bills).map(function(entry){ var b=rec(entry); var items=parseItems(b.items);
     var subtotal=num(b.subtotal, items.reduce(function(s,i){return s+i.amount;},0));
     var discount=num(b.discount), gst=num(b.gst), roundOff=num(b.roundOff);
-    var total=(b.total!==undefined)?num(b.total):Math.round(subtotal-discount+gst+roundOff);
+    var tip=Math.max(0,num(pick(b,["tip","tipAmount"])));
+    var total=(b.total!==undefined)?num(b.total):Math.round(subtotal-discount+gst+roundOff+tip);
     var mode=str(pick(b,["payMode","paymentMode","mode","payment"])).toLowerCase();
     var st=str(b.status).toLowerCase();
     return { id:str(b.id, str(pick(b,["no","number"]),"")),
@@ -331,7 +333,7 @@ function parseBills(p){
       label:str(pick(b,["tableName","label","name"]), bool(b.parcel)?"Parcel":"Table"),
       parcel:bool(b.parcel), items:items,
       itemCount:items.reduce(function(s,i){return s+i.qty;},0),
-      subtotal:subtotal, discount:discount, gst:gst, roundOff:roundOff, total:total,
+      subtotal:subtotal, discount:discount, gst:gst, roundOff:roundOff, tip:tip, total:total,
       paymentMode: mode.indexOf("cash")>=0 ? "cash"
         : (mode.indexOf("online")>=0||mode.indexOf("upi")>=0||mode.indexOf("card")>=0) ? "online" : "unknown",
       status: st.indexOf("cancel")>=0 ? "cancelled"
@@ -341,14 +343,15 @@ function parseBills(p){
   }).sort(function(a,b){ return (b.paidAt||0)-(a.paidAt||0); });
 }
 function periodStats(bills, from, to){
-  var s={total:0,cash:0,online:0,other:0,count:0,cashCount:0,onlineCount:0};
+  var s={total:0,cash:0,online:0,other:0,count:0,cashCount:0,onlineCount:0,
+    tips:0,cashTips:0,onlineTips:0,otherTips:0};
   bills.forEach(function(b){
     if(b.status!=="paid"||b.archived||b.paidAt===null) return;
     var k=istKey(b.paidAt); if(k<from||k>to) return;
-    s.total+=b.total; s.count+=1;
-    if(b.paymentMode==="cash"){s.cash+=b.total;s.cashCount+=1;}
-    else if(b.paymentMode==="online"){s.online+=b.total;s.onlineCount+=1;}
-    else s.other+=b.total;
+    s.total+=b.total; s.count+=1; s.tips+=b.tip||0;
+    if(b.paymentMode==="cash"){s.cash+=b.total;s.cashCount+=1;s.cashTips+=b.tip||0;}
+    else if(b.paymentMode==="online"){s.online+=b.total;s.onlineCount+=1;s.onlineTips+=b.tip||0;}
+    else {s.other+=b.total;s.otherTips+=b.tip||0;}
   });
   return s;
 }
@@ -466,8 +469,16 @@ function totalLines(t){
   if(t.discount>0) h+='<div class="row"><span>Discount</span><span>− '+rs(t.discount)+'</span></div>';
   if(t.gst>0) h+='<div class="row"><span>GST</span><span>'+rs(t.gst)+'</span></div>';
   if(t.roundOff) h+='<div class="row"><span>Round-off</span><span>'+rs(t.roundOff)+'</span></div>';
+  if(t.tip>0) h+='<div class="row"><span>Tip</span><span>'+rs(t.tip)+'</span></div>';
   h+='<div class="row grand"><span>Total</span><span>'+rs(t.total)+'</span></div></div>';
   return h;
+}
+function tipsHtml(tips, cashTips, onlineTips){
+  return '<div class="grid3" style="margin-top:12px">'
+    +'<div class="stat"><div class="k">Tips</div><div class="v">'+rs(tips)+'</div>'
+    +'<div class="n">included in total above</div></div>'
+    +'<div class="stat"><div class="k">Online tips</div><div class="v">'+rs(onlineTips)+'</div></div>'
+    +'<div class="stat"><div class="k">Cash tips</div><div class="v">'+rs(cashTips)+'</div></div></div>';
 }
 function payBadge(b){
   if(b.status==="cancelled") return '<span class="badge red">Cancelled</span>';
@@ -536,6 +547,7 @@ function renderLive(){
     +'<div class="stat"><div class="k">Online</div><div class="v">'+rs(today.online)+'</div>'
     +'<div class="n">'+today.onlineCount+' bills</div></div></div>'
     +(today.other>0?'<p class="muted small" style="margin:10px 0 0">Other payment modes: '+rs(today.other)+'</p>':'')
+    +tipsHtml(today.tips,today.cashTips,today.onlineTips)
     +'<div class="grid2" style="margin-top:12px">'
     +'<div class="stat"><div class="k">This week</div><div class="v">'+rs(week.total)+'</div>'
     +'<div class="n">'+week.count+' bills</div></div>'
@@ -603,16 +615,16 @@ function buildReport(){
   function inPeriod(b){ return b.paidAt!==null && istKey(b.paidAt)>=range.from && istKey(b.paidAt)<=range.to; }
   var bills=all.filter(function(b){ return b.status==="paid"&&!b.archived&&inPeriod(b); });
   var r={range:range, bills:bills, total:0, cashTotal:0, cashCount:0, onlineTotal:0, onlineCount:0,
-    otherTotal:0, otherCount:0,
+    otherTotal:0, otherCount:0, tipTotal:0, cashTips:0, onlineTips:0, otherTips:0,
     cancelledCount:all.filter(function(b){return b.status==="cancelled"&&!b.archived&&inPeriod(b);}).length,
     totalSynced:all.length, earliest:null, items:{}, hours:{}, days:{}};
   all.forEach(function(b){ if(b.paidAt!==null){ var k=istKey(b.paidAt);
     if(!r.earliest||k<r.earliest) r.earliest=k; } });
   bills.forEach(function(b){
-    r.total+=b.total;
-    if(b.paymentMode==="cash"){r.cashTotal+=b.total;r.cashCount+=1;}
-    else if(b.paymentMode==="online"){r.onlineTotal+=b.total;r.onlineCount+=1;}
-    else{r.otherTotal+=b.total;r.otherCount+=1;}
+    r.total+=b.total; r.tipTotal+=b.tip||0;
+    if(b.paymentMode==="cash"){r.cashTotal+=b.total;r.cashCount+=1;r.cashTips+=b.tip||0;}
+    else if(b.paymentMode==="online"){r.onlineTotal+=b.total;r.onlineCount+=1;r.onlineTips+=b.tip||0;}
+    else{r.otherTotal+=b.total;r.otherCount+=1;r.otherTips+=b.tip||0;}
     b.items.forEach(function(i){ var e=r.items[i.name]||{name:i.name,qty:0,amount:0};
       e.qty+=i.qty; e.amount+=i.amount; r.items[i.name]=e; });
     if(b.paidAt!==null){
@@ -620,8 +632,8 @@ function buildReport(){
       var he=r.hours[hr]||{hour:hr,total:0,count:0};
       he.total+=b.total; he.count+=1; r.hours[hr]=he;
       var dk=istKey(b.paidAt);
-      var de=r.days[dk]||{date:dk,total:0,count:0,cash:0,online:0,other:0};
-      de.total+=b.total; de.count+=1;
+      var de=r.days[dk]||{date:dk,total:0,count:0,cash:0,online:0,other:0,tips:0};
+      de.total+=b.total; de.count+=1; de.tips+=b.tip||0;
       if(b.paymentMode==="cash")de.cash+=b.total;
       else if(b.paymentMode==="online")de.online+=b.total; else de.other+=b.total;
       r.days[dk]=de;
@@ -691,6 +703,7 @@ function renderReports(){
       +rs(r.otherTotal)+' ('+r.otherCount+' bills)</p>':'')
     +(r.cancelledCount>0?'<p class="muted small" style="margin:6px 0 0">Cancelled bills in this period (not counted): '
       +r.cancelledCount+'</p>':'')
+    +tipsHtml(r.tipTotal,r.cashTips,r.onlineTips)
     +'<div class="btnrow"><button class="btn primary" id="exportXlsx">Export Excel</button>'
     +'<button class="btn yellow" id="exportPdf">Export PDF</button></div></div>';
 
@@ -708,10 +721,10 @@ function renderReports(){
         right:rs(x.total)+" · "+x.count+" bills"};}),maxHour,true)+'</div>';
     if(r.dayList.length>1){
       h+='<h2 class="sec">Day-wise</h2><div class="card" style="margin-top:0;overflow-x:auto">'
-        +'<table class="days"><thead><tr><th>Day</th><th>Bills</th><th>Cash</th><th>Online</th><th>Total</th></tr></thead><tbody>'
+        +'<table class="days"><thead><tr><th>Day</th><th>Bills</th><th>Cash</th><th>Online</th><th>Tips</th><th>Total</th></tr></thead><tbody>'
         +r.dayList.map(function(d){ return '<tr><td>'+esc(fmtDayKey(d.date,{weekday:"short",year:undefined}))
           +'</td><td>'+d.count+'</td><td>'+rs(d.cash)+'</td><td>'+rs(d.online)
-          +'</td><td><strong>'+rs(d.total)+'</strong></td></tr>'; }).join("")
+          +'</td><td>'+rs(d.tips||0)+'</td><td><strong>'+rs(d.total)+'</strong></td></tr>'; }).join("")
         +'</tbody></table></div>';
     }
     h+='<h2 class="sec">Bills in this period <span class="right">'+r.bills.length+'</span></h2>'
@@ -801,19 +814,21 @@ function sheetXML(rows){
 }
 function buildExcel(d){
   var summary=[[d.businessName+" — Sales report"],[d.label],
-    ["Total sales (Rs)",d.total],["Bills",d.billCount],
+    ["Total sales incl. tips (Rs)",d.total],["Bills",d.billCount],
     ["Cash (Rs)",d.cashTotal],["Cash bills",d.cashCount],
     ["Online (Rs)",d.onlineTotal],["Online bills",d.onlineCount],
+    ["Tips total (Rs)",d.tipTotal],["Online tips (Rs)",d.onlineTips],
+    ["Cash tips (Rs)",d.cashTips],
     ["Average bill (Rs)",round2(d.averageBill)]];
   if(d.cancelledCount>0) summary.push(["Cancelled bills (excluded)",d.cancelledCount]);
   summary.push([],["Best-selling items"],["Item","Qty","Amount (Rs)"]);
   d.bestItems.forEach(function(i){ summary.push([i.name,i.qty,i.amount]); });
-  summary.push([],["Day-wise"],["Date","Bills","Cash (Rs)","Online (Rs)","Total (Rs)"]);
-  d.days.forEach(function(day){ summary.push([day.date,day.count,day.cash,day.online,day.total]); });
-  var bills=[["Bill #","Date","Time","Table","Payment","Subtotal","Discount","GST","Round-off","Total"]];
+  summary.push([],["Day-wise"],["Date","Bills","Cash (Rs)","Online (Rs)","Tips (Rs)","Total (Rs)"]);
+  d.days.forEach(function(day){ summary.push([day.date,day.count,day.cash,day.online,day.tips||0,day.total]); });
+  var bills=[["Bill #","Date","Time","Table","Payment","Subtotal","Discount","GST","Round-off","Tip","Total"]];
   d.bills.forEach(function(b){ bills.push([b.number,
     b.paidAt?istKey(b.paidAt):"", b.paidAt?istTimeFmt.format(new Date(b.paidAt)):"",
-    b.label,b.paymentMode,b.subtotal,b.discount,b.gst,b.roundOff,b.total]); });
+    b.label,b.paymentMode,b.subtotal,b.discount,b.gst,b.roundOff,b.tip||0,b.total]); });
   var items=[["Bill #","Item","Qty","Price","Amount"]];
   d.bills.forEach(function(b){ b.items.forEach(function(i){
     items.push([b.number,i.name,i.qty,i.price,i.amount]); }); });
@@ -859,19 +874,20 @@ function pdfFromLines(lines){
 }
 function buildPdf(d){
   var lines=[d.businessName+" - Sales report", d.label.replace(/[•–—]/g,"-"), "",
-    "Total sales: Rs "+d.total+"  ("+d.billCount+" bills)",
+    "Total sales (incl. tips): Rs "+d.total+"  ("+d.billCount+" bills)",
     "Cash: Rs "+d.cashTotal+" ("+d.cashCount+" bills)   Online: Rs "+d.onlineTotal+" ("+d.onlineCount+" bills)",
+    "Tips: Rs "+d.tipTotal+"  (online Rs "+d.onlineTips+", cash Rs "+d.cashTips+")",
     "Average bill: Rs "+round2(d.averageBill)];
   if(d.cancelledCount>0) lines.push("Cancelled bills (excluded): "+d.cancelledCount);
   lines.push("","Best-selling items:");
   d.bestItems.forEach(function(i){ lines.push("  "+i.name+" x"+i.qty+"  Rs "+i.amount); });
   lines.push("","Day-wise:");
   d.days.forEach(function(day){ lines.push("  "+fmtDayKey(day.date)+"  bills "+day.count
-    +"  cash Rs "+day.cash+"  online Rs "+day.online+"  total Rs "+day.total); });
+    +"  cash Rs "+day.cash+"  online Rs "+day.online+"  tips Rs "+(day.tips||0)+"  total Rs "+day.total); });
   lines.push("","Bills:");
   d.bills.forEach(function(b){ lines.push("  #"+b.number+" "
     +(b.paidAt?fmtDayKey(istKey(b.paidAt))+" "+istTimeFmt.format(new Date(b.paidAt)):"")
-    +" "+b.label+" "+b.paymentMode+" Rs "+b.total); });
+    +" "+b.label+" "+b.paymentMode+" Rs "+b.total+(b.tip>0?" (tip Rs "+b.tip+")":"")); });
   return {filename:"andhra-dosa-report-"+d.from+"-to-"+d.to+".pdf",
     blob:new Blob([pdfFromLines(lines).buffer],{type:"application/pdf"})};
 }
@@ -880,7 +896,8 @@ function downloadReport(kind){
   var d={businessName:settings.businessName, label:r.range.label,
     from:r.range.from, to:r.range.to, total:r.total, billCount:r.bills.length,
     cashTotal:r.cashTotal, cashCount:r.cashCount, onlineTotal:r.onlineTotal,
-    onlineCount:r.onlineCount, averageBill:r.averageBill,
+    onlineCount:r.onlineCount, tipTotal:r.tipTotal, cashTips:r.cashTips,
+    onlineTips:r.onlineTips, averageBill:r.averageBill,
     cancelledCount:r.cancelledCount, bestItems:r.bestItems, days:r.dayList, bills:r.bills};
   var out=(kind==="xlsx")?buildExcel(d):buildPdf(d);
   var url=URL.createObjectURL(out.blob), a=document.createElement("a");
