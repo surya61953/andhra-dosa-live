@@ -45,6 +45,7 @@ h1 .y{color:var(--yellow)}
   font-size:.82rem;font-weight:700;background:rgba(255,255,255,.16);color:#fff;margin-top:12px}
 .dot{width:9px;height:9px;border-radius:999px;background:#9ca3af;flex:none}
 .dot.live{background:#4ade80}.dot.stale{background:var(--yellow)}.dot.old{background:#f87171}
+.fresh-note{margin:7px 0 0;font-size:.82rem;line-height:1.45;opacity:.9;max-width:560px}
 .tabs{display:flex;gap:8px;margin:18px 0 4px}
 .tab{flex:1;border:1px solid var(--border);background:var(--surface);color:var(--dim);
   border-radius:999px;padding:10px;font-weight:700;font-size:1rem}
@@ -143,7 +144,8 @@ code{background:var(--surface-alt);border-radius:6px;padding:1px 6px;font-size:.
     <div>
       <h1>Andhra <span class="y">Dosa</span> Live</h1>
       <p class="sub" id="shopSub">Owner dashboard</p>
-      <span class="pill hidden" id="freshPill"><span class="dot" id="freshDot"></span><span id="freshText"></span></span>
+      <span class="pill hidden" id="freshPill" role="status"><span class="dot" id="freshDot"></span><span id="freshText"></span></span>
+      <p class="fresh-note hidden" id="freshNote"></p>
     </div>
     <button class="iconbtn hidden" id="settingsBtn" aria-label="Settings" title="Settings">⚙</button>
   </div>
@@ -571,7 +573,8 @@ function renderLive(){
 
   h+='<div class="btnrow"><button class="btn yellow" id="refreshBtn">'
     +(state.loading?'<span class="spin"></span> Refreshing…':'↻ Refresh now')+'</button></div>'
-    +'<p class="muted tiny" style="text-align:center;margin-top:10px">Updates automatically every 15 seconds.</p>';
+    +'<p class="muted tiny" style="text-align:center;margin-top:10px;line-height:1.5">This dashboard checks for new data every 15 seconds. '
+    +'The shop phone uploads about every 5 minutes while the billing app is open, and when orders or bills change.</p>';
   pane.innerHTML=h;
   var rb=$("refreshBtn");
   if(rb) rb.addEventListener("click",function(){ refresh(true); });
@@ -893,6 +896,7 @@ function showSetup(isSettings){
   $("dashView").classList.add("hidden");
   $("settingsBtn").classList.add("hidden");
   $("freshPill").classList.add("hidden");
+  $("freshNote").classList.add("hidden");
   $("setupExtraRow").classList.toggle("hidden", !isSettings);
   $("setupFormTitle").textContent=isSettings?"Connection settings":"Connection details";
   $("saveBtn").textContent=isSettings?"Save changes":"Save & open dashboard";
@@ -938,19 +942,46 @@ function renderAll(){
     +(state.fetchedAt?" · last checked "+esc(fmtTime(state.fetchedAt)):"");
 }
 function updateFreshness(){
-  var pill=$("freshPill");
+  var pill=$("freshPill"), note=$("freshNote");
   if(!state.config || $("dashView").classList.contains("hidden")){
-    pill.classList.add("hidden"); return; }
+    pill.classList.add("hidden"); note.classList.add("hidden"); return; }
   pill.classList.remove("hidden");
   var dot=$("freshDot"), txt=$("freshText");
-  if(state.loading && !state.payload){ dot.className="dot"; txt.textContent="Connecting…"; return; }
-  if(!state.updatedAt){ dot.className="dot old";
-    txt.textContent=state.payload?"Synced":"Waiting for first sync"; return; }
+  function setNote(text){
+    note.textContent=text||"";
+    note.classList.toggle("hidden", !text);
+  }
+  if(state.loading && !state.payload){
+    dot.className="dot"; txt.textContent="Connecting…";
+    setNote("Checking for the shop phone's latest upload.");
+    return;
+  }
+  if(!state.updatedAt){
+    dot.className="dot stale";
+    txt.textContent=state.payload?"Last synced time unavailable":"Waiting for first sync";
+    setNote("The shop phone uploads about every 5 minutes while the billing app is open, "
+      +"and when orders or bills change. If this stays here, the shop phone may be closed or offline.");
+    return;
+  }
+  /* The shop phone heartbeats about every 5 minutes while the billing app
+     is open (even with no transactions), so allow roughly two heartbeats
+     before calling the data stale. */
   var ageMin=(Date.now()-state.updatedAt)/60000;
-  if(ageMin<3){ dot.className="dot live"; txt.textContent="Live · synced "+ageLabel(state.updatedAt); }
-  else if(ageMin<20){ dot.className="dot stale"; txt.textContent="Synced "+ageLabel(state.updatedAt); }
-  else { dot.className="dot old";
-    txt.textContent="Stale · last synced "+fmtDateTime(state.updatedAt)+" ("+ageLabel(state.updatedAt)+")"; }
+  if(ageMin<=10){
+    dot.className="dot live";
+    txt.textContent="Live · last synced "+fmtTime(state.updatedAt)
+      +" ("+ageLabel(state.updatedAt)+")";
+    setNote("");
+  } else {
+    dot.className="dot stale";
+    var when=(istKey(state.updatedAt)===todayKey())
+      ? fmtTime(state.updatedAt) : fmtDateTime(state.updatedAt);
+    txt.textContent="Stale · last synced "+when+" ("+ageLabel(state.updatedAt)+")";
+    setNote("The numbers below are the last data the shop phone uploaded — they aren't "
+      +"necessarily wrong, just not updated since then. The shop app syncs about every "
+      +"5 minutes while it's open, and when orders or bills change, so the shop phone "
+      +"may be closed or offline, or simply hasn't synced yet.");
+  }
 }
 function refresh(manual){
   if(!state.config || state.loading) return Promise.resolve();
@@ -1088,7 +1119,7 @@ function init(){
   },15000);
   state.tickTimer=setInterval(function(){
     if(state.config && !$("dashView").classList.contains("hidden")) updateFreshness();
-  },30000);
+  },15000);
   document.addEventListener("visibilitychange",function(){
     if(document.visibilityState==="visible" && state.config
        && !$("dashView").classList.contains("hidden")) refresh(false);
