@@ -330,11 +330,13 @@ function parseOrders(p, settings){
       parcel:parcel, status:(st==="billready"?"billready":"open"), items:items,
       itemCount:items.reduce(function(s,i){return s+i.qty;},0),
       subtotal:t.subtotal, discount:t.discount, gst:t.gst, tip:t.tip, total:t.total,
+      dailySeq:(num(o.dailySeq)>0?num(o.dailySeq):null),
+      seqDate:str(o.seqDate)||null,
       createdAt:ts(pick(o,["createdAt","openedAt","startedAt","ts"])) };
   }).filter(function(o){ return o.itemCount>0 || o.total>0 || o.status==="billready"; });
 }
 function parseBills(p){
-  return arr(p.bills).map(function(entry){ var b=rec(entry); var items=parseItems(b.items);
+  var bills=arr(p.bills).map(function(entry){ var b=rec(entry); var items=parseItems(b.items);
     var subtotal=num(b.subtotal, items.reduce(function(s,i){return s+i.amount;},0));
     var discount=num(b.discount), gst=num(b.gst), roundOff=num(b.roundOff);
     var tip=Math.max(0,num(pick(b,["tip","tipAmount"])));
@@ -374,7 +376,11 @@ function parseBills(p){
     if(!hasSplitFields&&(paymentMode==="unknown"||paymentMode==="split")) otherTip=tip;
     else { onlineTip=Math.min(tip,onlineAmount); cashTip=Math.max(0,tip-onlineTip); }
     return { id:str(b.id, str(pick(b,["no","number"]),"")),
-      number:str(pick(b,["no","number","billNo","id"]),"—"),
+      legacyNo:num(pick(b,["no","number","billNo"])),
+      dailySeq:(num(b.dailySeq)>0?num(b.dailySeq):null),
+      seqDate:str(b.seqDate)||null,
+      number:(num(b.dailySeq)>0?String(num(b.dailySeq))
+        :str(pick(b,["no","number","billNo","id"]),"—")),
       label:str(pick(b,["tableName","label","name"]), bool(b.parcel)?"Parcel":"Table"),
       parcel:bool(b.parcel), items:items,
       itemCount:items.reduce(function(s,i){return s+i.qty;},0),
@@ -388,7 +394,32 @@ function parseBills(p){
         : (st==="paid"||st===""||st==="completed") ? "paid" : "other",
       archived:bool(b.archived), createdAt:ts(b.createdAt),
       paidAt:ts(pick(b,["paidAt","billedAt","ts","createdAt"])) };
-  }).sort(function(a,b){ return (b.paidAt||0)-(a.paidAt||0); });
+  });
+  /* Daily numbering (APK v2.7): display number resets to #1 each IST
+     day. Prefer the payload dailySeq; for older payloads without it,
+     compute the per-day sequence here from order-creation time (paid
+     time as fallback), honouring any dailySeq already present so a
+     mixed payload never duplicates a number. Cancelled bills keep
+     their number, so gaps are explained. */
+  var counters={};
+  bills.forEach(function(b){
+    var when=b.createdAt||b.paidAt;
+    if(!b.seqDate&&when) b.seqDate=istKey(when);
+    if(b.dailySeq&&b.seqDate)
+      counters[b.seqDate]=Math.max(counters[b.seqDate]||0,b.dailySeq);
+  });
+  bills.filter(function(b){ return !b.dailySeq; })
+    .sort(function(a,b){
+      return ((a.createdAt||a.paidAt||0)-(b.createdAt||b.paidAt||0))
+        || ((a.legacyNo||0)-(b.legacyNo||0))
+        || ((a.paidAt||0)-(b.paidAt||0)); })
+    .forEach(function(b){
+      if(!b.seqDate) return;
+      counters[b.seqDate]=(counters[b.seqDate]||0)+1;
+      b.dailySeq=counters[b.seqDate];
+    });
+  bills.forEach(function(b){ if(b.dailySeq) b.number=String(b.dailySeq); });
+  return bills.sort(function(a,b){ return (b.paidAt||0)-(a.paidAt||0); });
 }
 function periodStats(bills, from, to){
   var s={total:0,cash:0,online:0,other:0,count:0,cashCount:0,onlineCount:0,splitCount:0,
@@ -568,7 +599,8 @@ function orderCard(title, o, cls){
   var badge = o.status==="billready"
     ? '<span class="badge amber">Bill ready</span>'
     : '<span class="badge purple">Open'+(o.createdAt?' · '+esc(elapsedLabel(o.createdAt)):'')+'</span>';
-  return '<div class="tcard '+cls+'"><div class="thead"><span class="tname">'+esc(title)+'</span>'+badge+'</div>'
+  return '<div class="tcard '+cls+'"><div class="thead"><span class="tname">'+esc(title)
+    +(o.dailySeq?' · Order #'+esc(o.dailySeq):'')+'</span>'+badge+'</div>'
     +itemLines(o.items)+totalLines(o)+'</div>';
 }
 
