@@ -124,6 +124,8 @@ textarea{resize:vertical;line-height:1.45}
 .live-nav-btn[disabled],.btn[disabled]{opacity:.45;cursor:default}
 .btn.small{min-height:44px;padding:9px 16px}
 .banner.past{border-left:5px solid var(--yellow)}
+.banner .hidebtn{float:right;background:transparent;border:1px solid currentColor;border-radius:14px;padding:2px 10px;font-size:.8rem;font-weight:700;color:inherit;cursor:pointer;margin-left:10px}
+#freshNote .hidebtn{background:transparent;border:1px solid currentColor;border-radius:14px;padding:2px 10px;font-size:.8rem;font-weight:700;color:inherit;cursor:pointer;margin-left:10px}
 @media(max-width:560px){.live-date-nav{grid-template-columns:auto minmax(118px,1fr) auto}
   .live-today-btn{grid-column:1/-1;width:100%}}
 .periodnav{display:flex;align-items:center;gap:10px;margin-top:14px}
@@ -239,8 +241,15 @@ var state = {
   config: null, payload: null, updatedAt: null, fetchedAt: null,
   fetchError: null, loading: false, tab: "live", liveDate: null,
   reportMode: "daily", reportAnchor: null, customFrom: null, customTo: null,
-  timer: null, tickTimer: null
+  timer: null, tickTimer: null,
+  hiddenBannerFor: "", hiddenNoteFor: ""
 };
+/* Dismissible idle/stale messages: Hide collapses the chunky banner/note
+   for this episode only (small freshness pill stays). A new error/state
+   (different key) shows it again; reload shows it again. */
+function hideDashBanner(){ state.hiddenBannerFor=dashBannerKey(); renderAll(); }
+function dashBannerKey(){ return state.fetchError ? "err|"+state.fetchError : "waiting"; }
+function hideFreshNote(){ state.hiddenNoteFor=state._noteKey||""; updateFreshness(); }
 
 /* ---------- small helpers ---------- */
 function $(id){ return document.getElementById(id); }
@@ -1252,13 +1261,16 @@ function renderAll(){
     : "Owner dashboard";
   syncLiveChrome();
   var banner="";
-  if(state.fetchError){
-    banner='<div class="banner '+(state.payload?'warn':'err')+'">'
-      +(state.payload?'Showing the last data received. ':'')+esc(state.fetchError)+'</div>';
-  } else if(state.payload===null && !state.loading && state.config){
-    banner='<div class="banner info">Connected, but the shop phone hasn\'t uploaded any data yet. '
-      +'Open the billing app at the shop and this page will fill in automatically.</div>';
+  if(state.hiddenBannerFor!==dashBannerKey()){
+    if(state.fetchError){
+      banner='<div class="banner '+(state.payload?'warn':'err')+'"><button type="button" class="hidebtn" onclick="hideDashBanner()" aria-label="Hide message">Hide \u00d7</button>'
+        +(state.payload?'Showing the last data received. ':'')+esc(state.fetchError)+'</div>';
+    } else if(state.payload===null && !state.loading && state.config){
+      banner='<div class="banner info"><button type="button" class="hidebtn" onclick="hideDashBanner()" aria-label="Hide message">Hide \u00d7</button>Connected, but the shop phone hasn\'t uploaded any data yet. '
+        +'Open the billing app at the shop and this page will fill in automatically.</div>';
+    }
   }
+  if(!state.fetchError && state.payload) state.hiddenBannerFor="";
   $("dashBanner").innerHTML=banner;
   $("tabLive").setAttribute("aria-selected", state.tab==="live"?"true":"false");
   $("tabReports").setAttribute("aria-selected", state.tab==="reports"?"true":"false");
@@ -1275,8 +1287,11 @@ function updateFreshness(){
   pill.classList.remove("hidden");
   var dot=$("freshDot"), txt=$("freshText");
   function setNote(text){
-    note.textContent=text||"";
-    note.classList.toggle("hidden", !text);
+    state._noteKey=text||"";
+    if(!text){ state.hiddenNoteFor=""; note.innerHTML=""; note.classList.add("hidden"); return; }
+    if(state.hiddenNoteFor===text){ note.innerHTML=""; note.classList.add("hidden"); return; }
+    note.innerHTML=esc(text)+' <button type="button" class="hidebtn" onclick="hideFreshNote()" aria-label="Hide message">Hide \u00d7</button>';
+    note.classList.remove("hidden");
   }
   if(state.loading && !state.payload){
     dot.className="dot"; txt.textContent="Connecting…";
