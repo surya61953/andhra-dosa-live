@@ -113,6 +113,19 @@ textarea{resize:vertical;line-height:1.45}
 .seg button{flex:1;border:none;background:transparent;color:var(--dim);border-radius:999px;
   padding:9px 4px;font-weight:700;font-size:.92rem;min-height:42px}
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
+.live-date-nav{display:grid;grid-template-columns:auto minmax(150px,1fr) auto auto;gap:8px;
+  align-items:center}
+.live-date-center{text-align:center;min-width:0}
+.live-date-label{font-weight:800;font-size:1.02rem;line-height:1.25}
+.live-date-center input[type=date]{margin-top:5px;padding:8px 10px;min-height:42px;text-align:center}
+.live-nav-btn{border:1px solid var(--border);background:var(--surface-alt);color:var(--accent);
+  border-radius:999px;padding:9px 15px;font-weight:800;min-height:44px;white-space:nowrap}
+@media(prefers-color-scheme:dark){.live-nav-btn{color:#c4b5fd}}
+.live-nav-btn[disabled],.btn[disabled]{opacity:.45;cursor:default}
+.btn.small{min-height:44px;padding:9px 16px}
+.banner.past{border-left:5px solid var(--yellow)}
+@media(max-width:560px){.live-date-nav{grid-template-columns:auto minmax(118px,1fr) auto}
+  .live-today-btn{grid-column:1/-1;width:100%}}
 .periodnav{display:flex;align-items:center;gap:10px;margin-top:14px}
 .periodnav .lbl{flex:1;text-align:center;font-weight:800;font-size:1.02rem}
 .navbtn{width:44px;height:44px;flex:none;border-radius:999px;border:1px solid var(--border);
@@ -224,7 +237,7 @@ code{background:var(--surface-alt);border-radius:6px;padding:1px 6px;font-size:.
 var LS_KEY = "andhraDosaLiveConfig.v1";
 var state = {
   config: null, payload: null, updatedAt: null, fetchedAt: null,
-  fetchError: null, loading: false, tab: "live",
+  fetchError: null, loading: false, tab: "live", liveDate: null,
   reportMode: "daily", reportAnchor: null, customFrom: null, customTo: null,
   timer: null, tickTimer: null
 };
@@ -328,14 +341,49 @@ function parseBills(p){
     var total=(b.total!==undefined)?num(b.total):Math.round(subtotal-discount+gst+roundOff+tip);
     var mode=str(pick(b,["payMode","paymentMode","mode","payment"])).toLowerCase();
     var st=str(b.status).toLowerCase();
+    /* Split payment (APK v2.1): cashAmount is the net cash kept after
+       change; cashTendered/changeReturned record the notes exchanged.
+       Legacy bills have no split fields — derive from mode + total. */
+    var rawCash=pick(b,["cashAmount","cash_amount"]);
+    var rawOnline=pick(b,["onlineAmount","online_amount"]);
+    var rawTendered=pick(b,["cashTendered","cash_tendered","tendered"]);
+    var rawChange=pick(b,["changeReturned","change_returned","changeGiven"]);
+    var hasSplitFields=(rawCash!==undefined||rawOnline!==undefined);
+    var cashAmount, onlineAmount, otherAmount=0, paymentMode;
+    if(hasSplitFields){
+      cashAmount=(rawCash===undefined)?null:Math.max(0,num(rawCash));
+      onlineAmount=(rawOnline===undefined)?null:Math.max(0,num(rawOnline));
+      if(cashAmount===null) cashAmount=Math.max(0,total-onlineAmount);
+      if(onlineAmount===null) onlineAmount=Math.max(0,total-cashAmount);
+      otherAmount=Math.max(0,total-cashAmount-onlineAmount);
+      paymentMode=(cashAmount>0&&onlineAmount>0)?"split"
+        : cashAmount>0?"cash" : onlineAmount>0?"online" : "unknown";
+    } else if(mode.indexOf("split")>=0){
+      /* Split declared but amounts missing — cannot allocate honestly. */
+      cashAmount=0; onlineAmount=0; otherAmount=total; paymentMode="split";
+    } else if(mode.indexOf("cash")>=0){
+      cashAmount=total; onlineAmount=0; paymentMode="cash";
+    } else if(mode.indexOf("online")>=0||mode.indexOf("upi")>=0||mode.indexOf("card")>=0){
+      cashAmount=0; onlineAmount=total; paymentMode="online";
+    } else {
+      cashAmount=0; onlineAmount=0; otherAmount=total; paymentMode="unknown";
+    }
+    /* Tip allocation: online first, up to the online amount; rest is cash.
+       Unknown-mode bills keep their tip unallocated. */
+    var onlineTip=0, cashTip=0, otherTip=0;
+    if(!hasSplitFields&&(paymentMode==="unknown"||paymentMode==="split")) otherTip=tip;
+    else { onlineTip=Math.min(tip,onlineAmount); cashTip=Math.max(0,tip-onlineTip); }
     return { id:str(b.id, str(pick(b,["no","number"]),"")),
       number:str(pick(b,["no","number","billNo","id"]),"—"),
       label:str(pick(b,["tableName","label","name"]), bool(b.parcel)?"Parcel":"Table"),
       parcel:bool(b.parcel), items:items,
       itemCount:items.reduce(function(s,i){return s+i.qty;},0),
       subtotal:subtotal, discount:discount, gst:gst, roundOff:roundOff, tip:tip, total:total,
-      paymentMode: mode.indexOf("cash")>=0 ? "cash"
-        : (mode.indexOf("online")>=0||mode.indexOf("upi")>=0||mode.indexOf("card")>=0) ? "online" : "unknown",
+      cashAmount:cashAmount, onlineAmount:onlineAmount, otherAmount:otherAmount,
+      cashTendered:(rawTendered===undefined)?null:Math.max(0,num(rawTendered)),
+      changeReturned:(rawChange===undefined)?null:Math.max(0,num(rawChange)),
+      onlineTip:onlineTip, cashTip:cashTip, otherTip:otherTip,
+      paymentMode:paymentMode,
       status: st.indexOf("cancel")>=0 ? "cancelled"
         : (st==="paid"||st===""||st==="completed") ? "paid" : "other",
       archived:bool(b.archived), createdAt:ts(b.createdAt),
@@ -343,15 +391,19 @@ function parseBills(p){
   }).sort(function(a,b){ return (b.paidAt||0)-(a.paidAt||0); });
 }
 function periodStats(bills, from, to){
-  var s={total:0,cash:0,online:0,other:0,count:0,cashCount:0,onlineCount:0,
+  var s={total:0,cash:0,online:0,other:0,count:0,cashCount:0,onlineCount:0,splitCount:0,
     tips:0,cashTips:0,onlineTips:0,otherTips:0};
   bills.forEach(function(b){
     if(b.status!=="paid"||b.archived||b.paidAt===null) return;
     var k=istKey(b.paidAt); if(k<from||k>to) return;
     s.total+=b.total; s.count+=1; s.tips+=b.tip||0;
-    if(b.paymentMode==="cash"){s.cash+=b.total;s.cashCount+=1;s.cashTips+=b.tip||0;}
-    else if(b.paymentMode==="online"){s.online+=b.total;s.onlineCount+=1;s.onlineTips+=b.tip||0;}
-    else {s.other+=b.total;s.otherTips+=b.tip||0;}
+    /* Cash/online totals are the amounts actually kept each way, so a
+       split bill contributes to both; counts follow the same rule. */
+    s.cash+=b.cashAmount||0; s.online+=b.onlineAmount||0; s.other+=b.otherAmount||0;
+    if((b.cashAmount||0)>0) s.cashCount+=1;
+    if((b.onlineAmount||0)>0) s.onlineCount+=1;
+    if(b.paymentMode==="split") s.splitCount+=1;
+    s.cashTips+=b.cashTip||0; s.onlineTips+=b.onlineTip||0; s.otherTips+=b.otherTip||0;
   });
   return s;
 }
@@ -485,7 +537,24 @@ function payBadge(b){
   if(b.archived) return '<span class="badge dim">Archived</span>';
   if(b.paymentMode==="cash") return '<span class="badge green">Cash</span>';
   if(b.paymentMode==="online") return '<span class="badge purple">Online</span>';
+  if(b.paymentMode==="split") return '<span class="badge amber">Split</span>';
   return '<span class="badge dim">Paid</span>';
+}
+function paymentLines(b){
+  var showSplit=b.paymentMode==="split";
+  var showChange=(b.changeReturned!==null&&b.changeReturned!==undefined&&b.changeReturned>0)
+    ||(b.cashTendered!==null&&b.cashTendered!==undefined&&b.cashTendered>0);
+  if(!showSplit&&!showChange) return "";
+  var h='<div class="totals">';
+  if(showSplit||(b.cashAmount||0)>0)
+    h+='<div class="row"><span>Paid in cash</span><span>'+rs(b.cashAmount||0)+'</span></div>';
+  if(showSplit||(b.onlineAmount||0)>0)
+    h+='<div class="row"><span>Paid online</span><span>'+rs(b.onlineAmount||0)+'</span></div>';
+  if(b.cashTendered!==null&&b.cashTendered!==undefined&&b.cashTendered>0)
+    h+='<div class="row"><span>Cash given</span><span>'+rs(b.cashTendered)+'</span></div>';
+  if(b.changeReturned!==null&&b.changeReturned!==undefined&&b.changeReturned>0)
+    h+='<div class="row"><span>Change returned</span><span>'+rs(b.changeReturned)+'</span></div>';
+  return h+'</div>';
 }
 function billCard(b){
   return '<details class="bill"><summary>'
@@ -493,7 +562,7 @@ function billCard(b){
     +payBadge(b)
     +'<span class="when">'+esc(fmtDateTime(b.paidAt))+'</span>'
     +'<span class="amt2">'+rs(b.total)+'</span></summary>'
-    +'<div class="body">'+itemLines(b.items)+totalLines(b)+'</div></details>';
+    +'<div class="body">'+itemLines(b.items)+totalLines(b)+paymentLines(b)+'</div></details>';
 }
 function orderCard(title, o, cls){
   var badge = o.status==="billready"
@@ -504,20 +573,150 @@ function orderCard(title, o, cls){
 }
 
 /* ---------- live pane ---------- */
+function isValidDayKey(key){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(key||""))) return false;
+  var p=key.split("-").map(Number);
+  var d=new Date(Date.UTC(p[0],p[1]-1,p[2]));
+  return d.getUTCFullYear()===p[0]&&d.getUTCMonth()===p[1]-1&&d.getUTCDate()===p[2];
+}
+function clampLiveDate(key){
+  var tk=todayKey();
+  if(!isValidDayKey(key)||key>tk) return tk;
+  return key;
+}
+function selectedLiveDate(){
+  /* null means follow today, so the view rolls over correctly at midnight IST. */
+  if(!state.liveDate) return todayKey();
+  var sel=clampLiveDate(state.liveDate);
+  if(sel===todayKey()) state.liveDate=null;
+  return sel;
+}
+function setLiveDate(key){
+  var sel=clampLiveDate(key);
+  state.liveDate=(sel===todayKey())?null:sel;
+  renderLive();
+}
+function liveDateLabel(sel, tk){
+  if(sel===tk) return "Today";
+  if(sel===shiftKey(tk,-1)) return "Yesterday";
+  return fmtDayKey(sel,{weekday:"short"});
+}
+function liveDateTitle(sel, tk){
+  var label=liveDateLabel(sel,tk), day=fmtDayKey(sel,{weekday:"short"});
+  return (label==="Today"||label==="Yesterday") ? label+" · "+day : day;
+}
+function liveDateNavHtml(sel, tk){
+  var isToday=sel===tk;
+  return '<div class="card" style="padding:12px"><div class="live-date-nav" '
+    +'aria-label="Choose a day to view">'
+    +'<button type="button" class="live-nav-btn" id="livePrevDate" '
+    +'aria-label="Previous day">‹ Prev</button>'
+    +'<div class="live-date-center"><div class="live-date-label">'
+    +esc(liveDateTitle(sel,tk))+'</div>'
+    +'<input type="date" id="liveDatePicker" aria-label="Pick a date" max="'+esc(tk)
+    +'" value="'+esc(sel)+'"></div>'
+    +'<button type="button" class="live-nav-btn" id="liveNextDate" '
+    +'aria-label="Next day"'+(isToday?' disabled':'')+'>Next ›</button>'
+    +'<button type="button" class="btn ghost small live-today-btn" id="liveTodayDate"'
+    +(isToday?' disabled':'')+'>Today</button>'
+    +'</div></div>';
+}
+function wireLiveDateNav(){
+  var prev=$("livePrevDate"), next=$("liveNextDate"),
+      picker=$("liveDatePicker"), todayBtn=$("liveTodayDate");
+  if(prev) prev.addEventListener("click",function(){
+    setLiveDate(shiftKey(selectedLiveDate(),-1)); });
+  if(next) next.addEventListener("click",function(){
+    setLiveDate(shiftKey(selectedLiveDate(),1)); });
+  if(picker) picker.addEventListener("change",function(){
+    if(picker.value) setLiveDate(picker.value); else renderLive(); });
+  if(todayBtn) todayBtn.addEventListener("click",function(){ setLiveDate(todayKey()); });
+}
+function salesSummaryHtml(heading, stats, subline, extraHtml){
+  return '<div class="card"><div class="muted small" style="font-weight:700">'
+    +esc(heading)+'</div>'
+    +'<div class="hero-num" style="margin-top:4px">'+rs(stats.total)+'</div>'
+    +'<div class="muted small" style="margin-top:2px">'+subline+'</div>'
+    +'<div class="grid2" style="margin-top:14px">'
+    +'<div class="stat"><div class="k">Cash</div><div class="v">'+rs(stats.cash)+'</div>'
+    +'<div class="n">'+stats.cashCount+' bills</div></div>'
+    +'<div class="stat"><div class="k">Online</div><div class="v">'+rs(stats.online)+'</div>'
+    +'<div class="n">'+stats.onlineCount+' bills</div></div></div>'
+    +(stats.splitCount>0?'<p class="muted small" style="margin:10px 0 0">Includes '
+      +stats.splitCount+' split cash+online bill'+(stats.splitCount===1?'':'s')
+      +' — cash and online show the amounts kept each way.</p>':'')
+    +(stats.other>0?'<p class="muted small" style="margin:10px 0 0">Other payment modes: '
+      +rs(stats.other)+'</p>':'')
+    +tipsHtml(stats.tips,stats.cashTips,stats.onlineTips)
+    +(extraHtml||'')+'</div>';
+}
+function refreshFooterHtml(){
+  return '<div class="btnrow"><button class="btn yellow" id="refreshBtn">'
+    +(state.loading?'<span class="spin"></span> Refreshing…':'↻ Refresh now')+'</button></div>'
+    +'<p class="muted tiny" style="text-align:center;margin-top:10px;line-height:1.5">This dashboard checks for new data every 15 seconds. '
+    +'The shop phone uploads about every 5 minutes while the billing app is open, and when orders or bills change.</p>';
+}
+function wireRefreshButton(){
+  var rb=$("refreshBtn");
+  if(rb) rb.addEventListener("click",function(){ refresh(true); });
+}
 function renderLive(){
   var pane=$("livePane");
+  var tk=todayKey(), sel=selectedLiveDate(), isToday=sel===tk;
   if(!state.payload){
-    pane.innerHTML='<div class="card empty"><div class="big">'
+    pane.innerHTML=liveDateNavHtml(sel,tk)
+      +'<div class="card empty"><div class="big">'
       +(state.loading?'Loading shop data…':'No shop data yet')+'</div>'
       +'<div>'+(state.loading?'One moment.':'Once the shop phone syncs, tables, orders and bills will appear here.')
       +'</div></div>';
+    wireLiveDateNav();
     return;
   }
   var p=rec(state.payload), settings=parseSettings(p);
   var orders=parseOrders(p,settings), bills=parseBills(p);
-  var tk=todayKey(), today=periodStats(bills,tk,tk);
+  var today=periodStats(bills,tk,tk);
   var week=periodStats(bills,weekStartKey(tk),tk);
   var month=periodStats(bills,tk.slice(0,8)+"01",tk);
+
+  if(!isToday){
+    var day=periodStats(bills,sel,sel);
+    var dayBills=bills.filter(function(b){
+      return b.paidAt!==null&&istKey(b.paidAt)===sel; });
+    var earliest=null;
+    bills.forEach(function(b){ if(b.paidAt!==null){ var k=istKey(b.paidAt);
+      if(!earliest||k<earliest) earliest=k; } });
+    var ph=liveDateNavHtml(sel,tk);
+    ph+='<div class="banner info past" role="status">Viewing '
+      +esc(fmtDayKey(sel,{weekday:"long"}))
+      +' — live tables shown only for today. This is that day’s synced sales and bills.</div>';
+    if(earliest&&sel<earliest){
+      ph+='<div class="banner warn">This date is before the earliest synced bill ('
+        +esc(fmtDayKey(earliest))+'). The shop phone syncs its most recent 1000 bills, '
+        +'so older days may be incomplete — no bills here may not mean no sales that day.</div>';
+    } else if(!earliest){
+      ph+='<div class="banner warn">No bills have synced yet, so past-day sales '
+        +'can’t be shown until the shop phone uploads its bills.</div>';
+    }
+    ph+=salesSummaryHtml(
+      liveDateTitle(sel,tk).toUpperCase(),
+      day,
+      day.count+' paid bill'+(day.count===1?'':'s')+' · total includes tips · '
+        +day.splitCount+' split bill'+(day.splitCount===1?'':'s'));
+    ph+='<h2 class="sec">Bills on '+esc(fmtDayKey(sel,{weekday:"short"}))
+      +' <span class="right">tap a bill for items</span></h2>';
+    ph+=dayBills.length ? dayBills.map(billCard).join("")
+      : '<div class="card empty"><div class="big">No bills on '
+        +esc(fmtDayKey(sel))+'</div><div>'
+        +(earliest&&sel<earliest
+          ? 'This day is outside the synced bill history shown above.'
+          : 'No paid, cancelled or archived bills were synced for this date.')
+        +'</div></div>';
+    ph+=refreshFooterHtml();
+    pane.innerHTML=ph;
+    wireLiveDateNav();
+    wireRefreshButton();
+    return;
+  }
 
   var tableDefs=arr(p.tables).map(function(raw){ var t=rec(raw);
     return {id:str(t.id,str(t.name)), name:str(t.name,str(t.id,"Table"))}; });
@@ -535,24 +734,15 @@ function renderLive(){
   var parcels=orders.filter(function(o){ return o.parcel||!matched[o.id]; });
   var occupied=tables.filter(function(t){return t.order;}).length;
 
-  var h='';
-  h+='<div class="card"><div class="muted small" style="font-weight:700">TODAY · '
-    +esc(fmtDayKey(tk,{weekday:"short"}))+'</div>'
-    +'<div class="hero-num" style="margin-top:4px">'+rs(today.total)+'</div>'
-    +'<div class="muted small" style="margin-top:2px">'+today.count+' bill'+(today.count===1?'':'s')
-    +' · '+occupied+' of '+tables.length+' tables occupied</div>'
-    +'<div class="grid2" style="margin-top:14px">'
-    +'<div class="stat"><div class="k">Cash</div><div class="v">'+rs(today.cash)+'</div>'
-    +'<div class="n">'+today.cashCount+' bills</div></div>'
-    +'<div class="stat"><div class="k">Online</div><div class="v">'+rs(today.online)+'</div>'
-    +'<div class="n">'+today.onlineCount+' bills</div></div></div>'
-    +(today.other>0?'<p class="muted small" style="margin:10px 0 0">Other payment modes: '+rs(today.other)+'</p>':'')
-    +tipsHtml(today.tips,today.cashTips,today.onlineTips)
-    +'<div class="grid2" style="margin-top:12px">'
+  var h=liveDateNavHtml(sel,tk);
+  h+=salesSummaryHtml("TODAY · "+fmtDayKey(tk,{weekday:"short"}), today,
+    today.count+' bill'+(today.count===1?'':'s')
+      +' · '+occupied+' of '+tables.length+' tables occupied',
+    '<div class="grid2" style="margin-top:12px">'
     +'<div class="stat"><div class="k">This week</div><div class="v">'+rs(week.total)+'</div>'
     +'<div class="n">'+week.count+' bills</div></div>'
     +'<div class="stat"><div class="k">This month</div><div class="v">'+rs(month.total)+'</div>'
-    +'<div class="n">'+month.count+' bills</div></div></div></div>';
+    +'<div class="n">'+month.count+' bills</div></div></div>');
 
   h+='<h2 class="sec">Tables <span class="right">'+occupied+' occupied · '
     +(tables.length-occupied)+' free</span></h2>';
@@ -583,13 +773,10 @@ function renderLive(){
   h+= recent.length ? recent.map(billCard).join("")
     : '<div class="card empty"><div class="big">No bills yet</div><div>Bills from the shop will appear here as they are paid.</div></div>';
 
-  h+='<div class="btnrow"><button class="btn yellow" id="refreshBtn">'
-    +(state.loading?'<span class="spin"></span> Refreshing…':'↻ Refresh now')+'</button></div>'
-    +'<p class="muted tiny" style="text-align:center;margin-top:10px;line-height:1.5">This dashboard checks for new data every 15 seconds. '
-    +'The shop phone uploads about every 5 minutes while the billing app is open, and when orders or bills change.</p>';
+  h+=refreshFooterHtml();
   pane.innerHTML=h;
-  var rb=$("refreshBtn");
-  if(rb) rb.addEventListener("click",function(){ refresh(true); });
+  wireLiveDateNav();
+  wireRefreshButton();
 }
 
 /* ---------- reports ---------- */
@@ -615,16 +802,20 @@ function buildReport(){
   function inPeriod(b){ return b.paidAt!==null && istKey(b.paidAt)>=range.from && istKey(b.paidAt)<=range.to; }
   var bills=all.filter(function(b){ return b.status==="paid"&&!b.archived&&inPeriod(b); });
   var r={range:range, bills:bills, total:0, cashTotal:0, cashCount:0, onlineTotal:0, onlineCount:0,
-    otherTotal:0, otherCount:0, tipTotal:0, cashTips:0, onlineTips:0, otherTips:0,
+    splitCount:0, otherTotal:0, otherCount:0, tipTotal:0, cashTips:0, onlineTips:0, otherTips:0,
     cancelledCount:all.filter(function(b){return b.status==="cancelled"&&!b.archived&&inPeriod(b);}).length,
     totalSynced:all.length, earliest:null, items:{}, hours:{}, days:{}};
   all.forEach(function(b){ if(b.paidAt!==null){ var k=istKey(b.paidAt);
     if(!r.earliest||k<r.earliest) r.earliest=k; } });
   bills.forEach(function(b){
     r.total+=b.total; r.tipTotal+=b.tip||0;
-    if(b.paymentMode==="cash"){r.cashTotal+=b.total;r.cashCount+=1;r.cashTips+=b.tip||0;}
-    else if(b.paymentMode==="online"){r.onlineTotal+=b.total;r.onlineCount+=1;r.onlineTips+=b.tip||0;}
-    else{r.otherTotal+=b.total;r.otherCount+=1;r.otherTips+=b.tip||0;}
+    r.cashTotal+=b.cashAmount||0; r.onlineTotal+=b.onlineAmount||0;
+    r.otherTotal+=b.otherAmount||0;
+    if((b.cashAmount||0)>0) r.cashCount+=1;
+    if((b.onlineAmount||0)>0) r.onlineCount+=1;
+    if(b.paymentMode==="split") r.splitCount+=1;
+    if(b.paymentMode==="unknown") r.otherCount+=1;
+    r.cashTips+=b.cashTip||0; r.onlineTips+=b.onlineTip||0; r.otherTips+=b.otherTip||0;
     b.items.forEach(function(i){ var e=r.items[i.name]||{name:i.name,qty:0,amount:0};
       e.qty+=i.qty; e.amount+=i.amount; r.items[i.name]=e; });
     if(b.paidAt!==null){
@@ -634,8 +825,7 @@ function buildReport(){
       var dk=istKey(b.paidAt);
       var de=r.days[dk]||{date:dk,total:0,count:0,cash:0,online:0,other:0,tips:0};
       de.total+=b.total; de.count+=1; de.tips+=b.tip||0;
-      if(b.paymentMode==="cash")de.cash+=b.total;
-      else if(b.paymentMode==="online")de.online+=b.total; else de.other+=b.total;
+      de.cash+=b.cashAmount||0; de.online+=b.onlineAmount||0; de.other+=b.otherAmount||0;
       r.days[dk]=de;
     }
   });
@@ -699,6 +889,8 @@ function renderReports(){
     +'<div class="n">'+r.cashCount+' bills</div></div>'
     +'<div class="stat"><div class="k">Online</div><div class="v">'+rs(r.onlineTotal)+'</div>'
     +'<div class="n">'+r.onlineCount+' bills</div></div></div>'
+    +(r.splitCount>0?'<p class="muted small" style="margin:10px 0 0">Includes '+r.splitCount
+      +' split cash+online bill'+(r.splitCount===1?'':'s')+' — cash and online show the amounts kept each way.</p>':'')
     +(r.otherTotal>0?'<p class="muted small" style="margin:10px 0 0">Other payment modes: '
       +rs(r.otherTotal)+' ('+r.otherCount+' bills)</p>':'')
     +(r.cancelledCount>0?'<p class="muted small" style="margin:6px 0 0">Cancelled bills in this period (not counted): '
@@ -815,8 +1007,9 @@ function sheetXML(rows){
 function buildExcel(d){
   var summary=[[d.businessName+" — Sales report"],[d.label],
     ["Total sales incl. tips (Rs)",d.total],["Bills",d.billCount],
-    ["Cash (Rs)",d.cashTotal],["Cash bills",d.cashCount],
-    ["Online (Rs)",d.onlineTotal],["Online bills",d.onlineCount],
+    ["Cash (Rs)",d.cashTotal],["Cash bills (incl. split)",d.cashCount],
+    ["Online (Rs)",d.onlineTotal],["Online bills (incl. split)",d.onlineCount],
+    ["Split cash+online bills",d.splitCount||0],
     ["Tips total (Rs)",d.tipTotal],["Online tips (Rs)",d.onlineTips],
     ["Cash tips (Rs)",d.cashTips],
     ["Average bill (Rs)",round2(d.averageBill)]];
@@ -825,10 +1018,14 @@ function buildExcel(d){
   d.bestItems.forEach(function(i){ summary.push([i.name,i.qty,i.amount]); });
   summary.push([],["Day-wise"],["Date","Bills","Cash (Rs)","Online (Rs)","Tips (Rs)","Total (Rs)"]);
   d.days.forEach(function(day){ summary.push([day.date,day.count,day.cash,day.online,day.tips||0,day.total]); });
-  var bills=[["Bill #","Date","Time","Table","Payment","Subtotal","Discount","GST","Round-off","Tip","Total"]];
+  var bills=[["Bill #","Date","Time","Table","Payment","Cash (Rs)","Online (Rs)",
+    "Cash tendered (Rs)","Change returned (Rs)","Subtotal","Discount","GST","Round-off","Tip","Total"]];
   d.bills.forEach(function(b){ bills.push([b.number,
     b.paidAt?istKey(b.paidAt):"", b.paidAt?istTimeFmt.format(new Date(b.paidAt)):"",
-    b.label,b.paymentMode,b.subtotal,b.discount,b.gst,b.roundOff,b.tip||0,b.total]); });
+    b.label,b.paymentMode,b.cashAmount||0,b.onlineAmount||0,
+    (b.cashTendered===null||b.cashTendered===undefined)?"":b.cashTendered,
+    (b.changeReturned===null||b.changeReturned===undefined)?"":b.changeReturned,
+    b.subtotal,b.discount,b.gst,b.roundOff,b.tip||0,b.total]); });
   var items=[["Bill #","Item","Qty","Price","Amount"]];
   d.bills.forEach(function(b){ b.items.forEach(function(i){
     items.push([b.number,i.name,i.qty,i.price,i.amount]); }); });
@@ -875,9 +1072,11 @@ function pdfFromLines(lines){
 function buildPdf(d){
   var lines=[d.businessName+" - Sales report", d.label.replace(/[•–—]/g,"-"), "",
     "Total sales (incl. tips): Rs "+d.total+"  ("+d.billCount+" bills)",
-    "Cash: Rs "+d.cashTotal+" ("+d.cashCount+" bills)   Online: Rs "+d.onlineTotal+" ("+d.onlineCount+" bills)",
+    "Cash: Rs "+d.cashTotal+" ("+d.cashCount+" bills incl. split)   Online: Rs "+d.onlineTotal+" ("+d.onlineCount+" bills incl. split)",
     "Tips: Rs "+d.tipTotal+"  (online Rs "+d.onlineTips+", cash Rs "+d.cashTips+")",
     "Average bill: Rs "+round2(d.averageBill)];
+  if(d.splitCount>0) lines.push("Split cash+online bills: "+d.splitCount
+    +" (cash/online above are the amounts kept each way)");
   if(d.cancelledCount>0) lines.push("Cancelled bills (excluded): "+d.cancelledCount);
   lines.push("","Best-selling items:");
   d.bestItems.forEach(function(i){ lines.push("  "+i.name+" x"+i.qty+"  Rs "+i.amount); });
@@ -885,9 +1084,16 @@ function buildPdf(d){
   d.days.forEach(function(day){ lines.push("  "+fmtDayKey(day.date)+"  bills "+day.count
     +"  cash Rs "+day.cash+"  online Rs "+day.online+"  tips Rs "+(day.tips||0)+"  total Rs "+day.total); });
   lines.push("","Bills:");
-  d.bills.forEach(function(b){ lines.push("  #"+b.number+" "
+  d.bills.forEach(function(b){
+    var splitInfo="";
+    if(b.paymentMode==="split")
+      splitInfo=" (cash Rs "+(b.cashAmount||0)+" + online Rs "+(b.onlineAmount||0)+")";
+    if(b.changeReturned!==null&&b.changeReturned!==undefined&&b.changeReturned>0)
+      splitInfo+=" (change returned Rs "+b.changeReturned
+        +(b.cashTendered?" on Rs "+b.cashTendered+" given":"")+")";
+    lines.push("  #"+b.number+" "
     +(b.paidAt?fmtDayKey(istKey(b.paidAt))+" "+istTimeFmt.format(new Date(b.paidAt)):"")
-    +" "+b.label+" "+b.paymentMode+" Rs "+b.total+(b.tip>0?" (tip Rs "+b.tip+")":"")); });
+    +" "+b.label+" "+b.paymentMode+" Rs "+b.total+splitInfo+(b.tip>0?" (tip Rs "+b.tip+")":"")); });
   return {filename:"andhra-dosa-report-"+d.from+"-to-"+d.to+".pdf",
     blob:new Blob([pdfFromLines(lines).buffer],{type:"application/pdf"})};
 }
@@ -896,7 +1102,8 @@ function downloadReport(kind){
   var d={businessName:settings.businessName, label:r.range.label,
     from:r.range.from, to:r.range.to, total:r.total, billCount:r.bills.length,
     cashTotal:r.cashTotal, cashCount:r.cashCount, onlineTotal:r.onlineTotal,
-    onlineCount:r.onlineCount, tipTotal:r.tipTotal, cashTips:r.cashTips,
+    onlineCount:r.onlineCount, splitCount:r.splitCount,
+    tipTotal:r.tipTotal, cashTips:r.cashTips,
     onlineTips:r.onlineTips, averageBill:r.averageBill,
     cancelledCount:r.cancelledCount, bestItems:r.bestItems, days:r.dayList, bills:r.bills};
   var out=(kind==="xlsx")?buildExcel(d):buildPdf(d);
