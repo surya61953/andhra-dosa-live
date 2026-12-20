@@ -278,6 +278,26 @@ function fmtTime(ms){ if(!ms) return "—";
 function fmtDateTime(ms){ if(!ms) return "—";
   return new Date(ms).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",
     hour:"numeric",minute:"2-digit"}); }
+/* Business date (APK v3.2, Surya's simple rule): a closed bill
+   belongs to the IST day it was PAID (cancelled: closed), numbered
+   in paid/closed-time sequence that day — earliest paid today is
+   today's #1 even if the table was opened yesterday, and yesterday
+   ends at its own last number. This is computed here from paidAt
+   even for old payloads, so no manual correction is ever needed.
+   firstItemAt/createdAt are shown only as order-start notes. Open
+   orders keep their provisional order number by first item. */
+function validDayKeyStr(v){ return /^\d{4}-\d{2}-\d{2}$/.test(String(v||""))?String(v):null; }
+function closedAtOf(b){ return b.closedAt||b.paidAt||b.createdAt||b.firstItemAt||null; }
+function businessDateOf(b){
+  var c=closedAtOf(b);
+  return c?istKey(c):null;
+}
+function orderStartAt(b){ return b.firstItemAt||b.createdAt||b.paidAt||0; }
+function orderStartedLabel(b){
+  var st=orderStartAt(b);
+  if(!st||!b.businessDate||istKey(st)===b.businessDate) return "";
+  return "Order started "+fmtDateTime(st);
+}
 function ageLabel(ms){ if(!ms) return "never";
   var secs=Math.max(0,Math.round((Date.now()-ms)/1000));
   if(secs<45) return "just now";
@@ -332,6 +352,11 @@ function parseOrders(p, settings){
       subtotal:t.subtotal, discount:t.discount, gst:t.gst, tip:t.tip, total:t.total,
       dailySeq:(num(o.dailySeq)>0?num(o.dailySeq):null),
       seqDate:str(o.seqDate)||null,
+      firstItemAt:ts(o.firstItemAt),
+      businessDate:(ts(o.firstItemAt)?istKey(ts(o.firstItemAt)):null)
+        ||validDayKeyStr(o.businessDate)||validDayKeyStr(o.seqDate)
+        ||(ts(pick(o,["createdAt","openedAt","startedAt","ts"]))
+          ?istKey(ts(pick(o,["createdAt","openedAt","startedAt","ts"]))):null),
       createdAt:ts(pick(o,["createdAt","openedAt","startedAt","ts"])) };
   }).filter(function(o){ return o.itemCount>0 || o.total>0 || o.status==="billready"; });
 }
@@ -379,6 +404,7 @@ function parseBills(p){
       legacyNo:num(pick(b,["no","number","billNo"])),
       dailySeq:(num(b.dailySeq)>0?num(b.dailySeq):null),
       seqDate:str(b.seqDate)||null,
+      businessDate:validDayKeyStr(b.businessDate)||null,
       number:(num(b.dailySeq)>0?String(num(b.dailySeq))
         :str(pick(b,["no","number","billNo","id"]),"—")),
       label:str(pick(b,["tableName","label","name"]), bool(b.parcel)?"Parcel":"Table"),
@@ -393,40 +419,45 @@ function parseBills(p){
       status: st.indexOf("cancel")>=0 ? "cancelled"
         : (st==="paid"||st===""||st==="completed") ? "paid" : "other",
       archived:bool(b.archived), createdAt:ts(b.createdAt),
+      firstItemAt:ts(b.firstItemAt),
+      closedAt:ts(pick(b,["closedAt","cancelledAt"])),
       paidAt:ts(pick(b,["paidAt","billedAt","ts","createdAt"])) };
   });
-  /* Daily numbering (APK v2.7): display number resets to #1 each IST
-     day. Prefer the payload dailySeq; for older payloads without it,
-     compute the per-day sequence here from order-creation time (paid
-     time as fallback), honouring any dailySeq already present so a
-     mixed payload never duplicates a number. Cancelled bills keep
-     their number, so gaps are explained. */
-  var counters={};
-  bills.forEach(function(b){
-    var when=b.createdAt||b.paidAt;
-    if(!b.seqDate&&when) b.seqDate=istKey(when);
-    if(b.dailySeq&&b.seqDate)
-      counters[b.seqDate]=Math.max(counters[b.seqDate]||0,b.dailySeq);
-  });
-  bills.filter(function(b){ return !b.dailySeq; })
-    .sort(function(a,b){
-      return ((a.createdAt||a.paidAt||0)-(b.createdAt||b.paidAt||0))
+  /* Daily numbering (APK v3.2): always recompute from paid/closed
+     time per IST paid day, ignoring any payload dailySeq/seqDate/
+     businessDate from older app versions. Earliest paid today is
+     today's #1 (the Rs95 bill paid 09:42 today, yesterday's #17,
+     becomes today #1 automatically); yesterday's paid bills
+     renumber contiguously ending at yesterday's last number.
+     Cancelled bills sequence by their closed time in that day. */
+  bills.forEach(function(b){ b.businessDate=businessDateOf(b); });
+  var byDay={};
+  bills.forEach(function(b){ if(b.businessDate)
+    (byDay[b.businessDate]=byDay[b.businessDate]||[]).push(b); });
+  Object.keys(byDay).forEach(function(day){
+    var list=byDay[day].sort(function(a,b){
+      return ((closedAtOf(a)||0)-(closedAtOf(b)||0))
         || ((a.legacyNo||0)-(b.legacyNo||0))
-        || ((a.paidAt||0)-(b.paidAt||0)); })
-    .forEach(function(b){
-      if(!b.seqDate) return;
-      counters[b.seqDate]=(counters[b.seqDate]||0)+1;
-      b.dailySeq=counters[b.seqDate];
-    });
+        || String(a.id||"").localeCompare(String(b.id||"")); });
+    list.forEach(function(b,i){ b.seqDate=day; b.dailySeq=i+1; });
+  });
   bills.forEach(function(b){ if(b.dailySeq) b.number=String(b.dailySeq); });
-  return bills.sort(function(a,b){ return (b.paidAt||0)-(a.paidAt||0); });
+  /* Paid date desc, then daily number desc: each day reads in clean
+     paid-time sequence, latest paid first. */
+  return bills.sort(function(a,b){
+    var da=a.businessDate||"", db=b.businessDate||"";
+    if(da!==db) return da<db?1:-1;
+    var sa=a.dailySeq||0, sb=b.dailySeq||0;
+    if(sa!==sb) return sb-sa;
+    return (closedAtOf(b)||0)-(closedAtOf(a)||0);
+  });
 }
 function periodStats(bills, from, to){
   var s={total:0,cash:0,online:0,other:0,count:0,cashCount:0,onlineCount:0,splitCount:0,
     tips:0,cashTips:0,onlineTips:0,otherTips:0};
   bills.forEach(function(b){
-    if(b.status!=="paid"||b.archived||b.paidAt===null) return;
-    var k=istKey(b.paidAt); if(k<from||k>to) return;
+    if(b.status!=="paid"||b.archived||!b.businessDate) return;
+    var k=b.businessDate; if(k<from||k>to) return;
     s.total+=b.total; s.count+=1; s.tips+=b.tip||0;
     /* Cash/online totals are the amounts actually kept each way, so a
        split bill contributes to both; counts follow the same rule. */
@@ -591,16 +622,30 @@ function billCard(b){
   return '<details class="bill"><summary>'
     +'<span class="who">#'+esc(b.number)+' · '+esc(b.label)+'</span>'
     +payBadge(b)
-    +'<span class="when">'+esc(fmtDateTime(b.paidAt))+'</span>'
+    +'<span class="when">'+esc(fmtDateTime(closedAtOf(b)))
+      +(orderStartedLabel(b)?' · '+esc(orderStartedLabel(b)):'')+'</span>'
     +'<span class="amt2">'+rs(b.total)+'</span></summary>'
-    +'<div class="body">'+itemLines(b.items)+totalLines(b)+paymentLines(b)+'</div></details>';
+    +'<div class="body">'
+    +'<p class="muted small" style="margin:0 0 8px">'
+      +(b.createdAt&&b.firstItemAt&&istKey(b.createdAt)!==istKey(b.firstItemAt)
+        ?'Table opened '+esc(fmtDateTime(b.createdAt))+' · ':'')
+      +'First item '+esc(fmtDateTime(orderStartAt(b)))
+      +(b.paidAt?' · '+(b.status==="cancelled"?"Cancelled ":"Paid ")
+        +esc(fmtDateTime(b.paidAt)):'')
+      +'</p>'
+    +itemLines(b.items)+totalLines(b)+paymentLines(b)+'</div></details>';
 }
 function orderCard(title, o, cls){
+  var prevDay=o.businessDate&&o.businessDate<todayKey()
+    ? (o.businessDate===shiftKey(todayKey(),-1)?"⚠ From yesterday"
+       :"⚠ From "+fmtDayKey(o.businessDate)) : "";
   var badge = o.status==="billready"
     ? '<span class="badge amber">Bill ready</span>'
-    : '<span class="badge purple">Open'+(o.createdAt?' · '+esc(elapsedLabel(o.createdAt)):'')+'</span>';
+    : '<span class="badge purple">Open'+((o.firstItemAt||o.createdAt)?' · '+esc(elapsedLabel(o.firstItemAt||o.createdAt)):'')+'</span>';
   return '<div class="tcard '+cls+'"><div class="thead"><span class="tname">'+esc(title)
     +(o.dailySeq?' · Order #'+esc(o.dailySeq):'')+'</span>'+badge+'</div>'
+    +(prevDay?'<p class="muted small" style="margin:8px 0 0;font-weight:700">'
+      +esc(prevDay)+' — final bill number and sales day are set when it is paid.</p>':'')
     +itemLines(o.items)+totalLines(o)+'</div>';
 }
 
@@ -736,10 +781,9 @@ function renderLive(){
 
   if(!isToday){
     var day=periodStats(bills,sel,sel);
-    var dayBills=bills.filter(function(b){
-      return b.paidAt!==null&&istKey(b.paidAt)===sel; });
+    var dayBills=bills.filter(function(b){ return b.businessDate===sel; });
     var earliest=null;
-    bills.forEach(function(b){ if(b.paidAt!==null){ var k=istKey(b.paidAt);
+    bills.forEach(function(b){ if(b.businessDate){ var k=b.businessDate;
       if(!earliest||k<earliest) earliest=k; } });
     var ph=liveDateNavHtml(sel,tk);
     ph+='<div class="banner info past" role="status">Viewing '
@@ -824,8 +868,7 @@ function renderLive(){
     h+='<div class="card empty">No parcel orders open right now.</div>';
   }
 
-  var recent=bills.filter(function(b){
-    return b.paidAt!==null&&istKey(b.paidAt)===tk; }).slice(0,20);
+  var recent=bills.filter(function(b){ return b.businessDate===tk; }).slice(0,20);
   h+='<h2 class="sec">Today\u2019s bills <span class="right">tap a bill for items</span></h2>';
   h+= recent.length ? recent.map(billCard).join("")
     : '<div class="card empty"><div class="big">No bills today yet</div><div>Today\u2019s bills will appear here as they are paid. Use the date arrows above for previous days.</div></div>';
@@ -856,13 +899,13 @@ function reportRange(){
 }
 function buildReport(){
   var p=rec(state.payload), all=parseBills(p), range=reportRange();
-  function inPeriod(b){ return b.paidAt!==null && istKey(b.paidAt)>=range.from && istKey(b.paidAt)<=range.to; }
+  function inPeriod(b){ return !!b.businessDate && b.businessDate>=range.from && b.businessDate<=range.to; }
   var bills=all.filter(function(b){ return b.status==="paid"&&!b.archived&&inPeriod(b); });
   var r={range:range, bills:bills, total:0, cashTotal:0, cashCount:0, onlineTotal:0, onlineCount:0,
     splitCount:0, otherTotal:0, otherCount:0, tipTotal:0, cashTips:0, onlineTips:0, otherTips:0,
     cancelledCount:all.filter(function(b){return b.status==="cancelled"&&!b.archived&&inPeriod(b);}).length,
     totalSynced:all.length, earliest:null, items:{}, hours:{}, days:{}};
-  all.forEach(function(b){ if(b.paidAt!==null){ var k=istKey(b.paidAt);
+  all.forEach(function(b){ if(b.businessDate){ var k=b.businessDate;
     if(!r.earliest||k<r.earliest) r.earliest=k; } });
   bills.forEach(function(b){
     r.total+=b.total; r.tipTotal+=b.tip||0;
@@ -875,11 +918,11 @@ function buildReport(){
     r.cashTips+=b.cashTip||0; r.onlineTips+=b.onlineTip||0; r.otherTips+=b.otherTip||0;
     b.items.forEach(function(i){ var e=r.items[i.name]||{name:i.name,qty:0,amount:0};
       e.qty+=i.qty; e.amount+=i.amount; r.items[i.name]=e; });
-    if(b.paidAt!==null){
-      var hr=istHour(b.paidAt);
+    if(b.businessDate){
+      var hr=istHour(closedAtOf(b));
       var he=r.hours[hr]||{hour:hr,total:0,count:0};
       he.total+=b.total; he.count+=1; r.hours[hr]=he;
-      var dk=istKey(b.paidAt);
+      var dk=b.businessDate;
       var de=r.days[dk]||{date:dk,total:0,count:0,cash:0,online:0,other:0,tips:0};
       de.total+=b.total; de.count+=1; de.tips+=b.tip||0;
       de.cash+=b.cashAmount||0; de.online+=b.onlineAmount||0; de.other+=b.otherAmount||0;
@@ -1075,17 +1118,18 @@ function buildExcel(d){
   d.bestItems.forEach(function(i){ summary.push([i.name,i.qty,i.amount]); });
   summary.push([],["Day-wise"],["Date","Bills","Cash (Rs)","Online (Rs)","Tips (Rs)","Total (Rs)"]);
   d.days.forEach(function(day){ summary.push([day.date,day.count,day.cash,day.online,day.tips||0,day.total]); });
-  var bills=[["Bill #","Date","Time","Table","Payment","Cash (Rs)","Online (Rs)",
+  var bills=[["Bill #","Business date","Order time","Paid date","Paid time","Table","Payment","Cash (Rs)","Online (Rs)",
     "Cash tendered (Rs)","Change returned (Rs)","Subtotal","Discount","GST","Round-off","Tip","Total"]];
   d.bills.forEach(function(b){ bills.push([b.number,
+    b.businessDate||"", orderStartAt(b)?istTimeFmt.format(new Date(orderStartAt(b))):"",
     b.paidAt?istKey(b.paidAt):"", b.paidAt?istTimeFmt.format(new Date(b.paidAt)):"",
     b.label,b.paymentMode,b.cashAmount||0,b.onlineAmount||0,
     (b.cashTendered===null||b.cashTendered===undefined)?"":b.cashTendered,
     (b.changeReturned===null||b.changeReturned===undefined)?"":b.changeReturned,
     b.subtotal,b.discount,b.gst,b.roundOff,b.tip||0,b.total]); });
-  var items=[["Bill #","Item","Qty","Price","Amount"]];
+  var items=[["Bill #","Business date","Item","Qty","Price","Amount"]];
   d.bills.forEach(function(b){ b.items.forEach(function(i){
-    items.push([b.number,i.name,i.qty,i.price,i.amount]); }); });
+    items.push([b.number,b.businessDate||"",i.name,i.qty,i.price,i.amount]); }); });
   var files=[
     ["[Content_Types].xml",'<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
     ["_rels/.rels",'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
@@ -1149,7 +1193,9 @@ function buildPdf(d){
       splitInfo+=" (change returned Rs "+b.changeReturned
         +(b.cashTendered?" on Rs "+b.cashTendered+" given":"")+")";
     lines.push("  #"+b.number+" "
-    +(b.paidAt?fmtDayKey(istKey(b.paidAt))+" "+istTimeFmt.format(new Date(b.paidAt)):"")
+    +(b.businessDate?fmtDayKey(b.businessDate)+" ":"")
+    +(closedAtOf(b)?istTimeFmt.format(new Date(closedAtOf(b))):"")
+    +(orderStartedLabel(b)?" ("+orderStartedLabel(b).toLowerCase()+")":"")
     +" "+b.label+" "+b.paymentMode+" Rs "+b.total+splitInfo+(b.tip>0?" (tip Rs "+b.tip+")":"")); });
   return {filename:"andhra-dosa-report-"+d.from+"-to-"+d.to+".pdf",
     blob:new Blob([pdfFromLines(lines).buffer],{type:"application/pdf"})};
