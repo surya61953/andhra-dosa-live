@@ -155,7 +155,7 @@ code{background:var(--surface-alt);border-radius:6px;padding:1px 6px;font-size:.
 <header class="band">
   <div class="band-in">
     <div>
-      <h1>Andhra <span class="y">Dosa</span> Live</h1>
+      <h1>Andhra <span class="y">Dosa</span> <span id="titleMode">Live</span></h1>
       <p class="sub" id="shopSub">Owner dashboard</p>
       <span class="pill hidden" id="freshPill" role="status"><span class="dot" id="freshDot"></span><span id="freshText"></span></span>
       <p class="fresh-note hidden" id="freshNote"></p>
@@ -605,6 +605,29 @@ function liveDateTitle(sel, tk){
   var label=liveDateLabel(sel,tk), day=fmtDayKey(sel,{weekday:"short"});
   return (label==="Today"||label==="Yesterday") ? label+" · "+day : day;
 }
+function fmtDayShort(key){ var p=key.split("-").map(Number);
+  return new Date(Date.UTC(p[0],p[1]-1,p[2])).toLocaleDateString("en-IN",
+    {timeZone:"UTC",day:"numeric",month:"short"}); }
+function viewingPastDay(){
+  return selectedLiveDate()!==todayKey();
+}
+/* Keep the tab, heading and freshness pill honest about the selected day:
+   today is "Live"; a past day is "Sales · <date>", never live. */
+function syncLiveChrome(){
+  var tk=todayKey(), sel=selectedLiveDate(), isToday=sel===tk;
+  var tab=$("tabLive");
+  if(tab){
+    tab.textContent=isToday ? "Live" : "Sales · "+fmtDayShort(sel);
+    tab.setAttribute("aria-label", isToday
+      ? "Live — today's sales and tables"
+      : "Sales for "+fmtDayKey(sel,{weekday:"long"}));
+    tab.title=isToday ? "Today's live sales and tables"
+      : "Sales for "+fmtDayKey(sel,{weekday:"long"});
+  }
+  var mode=$("titleMode");
+  if(mode) mode.textContent=isToday ? "Live" : "· "+fmtDayShort(sel);
+  updateFreshness();
+}
 function liveDateNavHtml(sel, tk){
   var isToday=sel===tk;
   return '<div class="card" style="padding:12px"><div class="live-date-nav" '
@@ -663,6 +686,7 @@ function wireRefreshButton(){
 function renderLive(){
   var pane=$("livePane");
   var tk=todayKey(), sel=selectedLiveDate(), isToday=sel===tk;
+  syncLiveChrome();
   if(!state.payload){
     pane.innerHTML=liveDateNavHtml(sel,tk)
       +'<div class="card empty"><div class="big">'
@@ -688,7 +712,7 @@ function renderLive(){
     var ph=liveDateNavHtml(sel,tk);
     ph+='<div class="banner info past" role="status">Viewing '
       +esc(fmtDayKey(sel,{weekday:"long"}))
-      +' — live tables shown only for today. This is that day’s synced sales and bills.</div>';
+      +' — tables are shown only for today. These are that day’s synced sales and bills.</div>';
     if(earliest&&sel<earliest){
       ph+='<div class="banner warn">This date is before the earliest synced bill ('
         +esc(fmtDayKey(earliest))+'). The shop phone syncs its most recent 1000 bills, '
@@ -1147,7 +1171,7 @@ function renderAll(){
   $("shopSub").textContent=settings
     ? settings.businessName+(settings.address?" · "+settings.address:"")+(settings.phone?" · "+settings.phone:"")
     : "Owner dashboard";
-  updateFreshness();
+  syncLiveChrome();
   var banner="";
   if(state.fetchError){
     banner='<div class="banner '+(state.payload?'warn':'err')+'">'
@@ -1191,17 +1215,30 @@ function updateFreshness(){
      is open (even with no transactions), so allow roughly two heartbeats
      before calling the data stale. */
   var ageMin=(Date.now()-state.updatedAt)/60000;
+  var past=viewingPastDay();
+  var pastNote=past
+    ? "You're viewing sales for "+fmtDayKey(selectedLiveDate(),{weekday:"long"})
+      +" — a past day, not today's sales. Tap Today above for the current day. "
+    : "";
   if(ageMin<=10){
-    dot.className="dot live";
-    txt.textContent="Live · last synced "+fmtTime(state.updatedAt)
-      +" ("+ageLabel(state.updatedAt)+")";
-    setNote("");
+    if(past){
+      dot.className="dot";
+      txt.textContent="Past day · data last synced "+fmtTime(state.updatedAt)
+        +" ("+ageLabel(state.updatedAt)+")";
+      setNote(pastNote+"The shop phone is still syncing normally.");
+    } else {
+      dot.className="dot live";
+      txt.textContent="Live · last synced "+fmtTime(state.updatedAt)
+        +" ("+ageLabel(state.updatedAt)+")";
+      setNote("");
+    }
   } else {
     dot.className="dot stale";
     var when=(istKey(state.updatedAt)===todayKey())
       ? fmtTime(state.updatedAt) : fmtDateTime(state.updatedAt);
-    txt.textContent="Stale · last synced "+when+" ("+ageLabel(state.updatedAt)+")";
-    setNote("The numbers below are the last data the shop phone uploaded — they aren't "
+    txt.textContent=(past?"Past day":"Stale")+" · last synced "+when
+      +" ("+ageLabel(state.updatedAt)+")";
+    setNote(pastNote+"The numbers below are the last data the shop phone uploaded — they aren't "
       +"necessarily wrong, just not updated since then. The shop app syncs about every "
       +"5 minutes while it's open, and when orders or bills change, so the shop phone "
       +"may be closed or offline, or simply hasn't synced yet.");
