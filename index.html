@@ -396,19 +396,23 @@ function parseBills(p){
         : cashAmount>0?"cash" : onlineAmount>0?"online" : "unknown";
     } else if(mode.indexOf("split")>=0){
       /* Split declared but amounts missing — cannot allocate honestly. */
-      cashAmount=0; onlineAmount=0; otherAmount=total; paymentMode="split";
+      cashAmount=0; onlineAmount=0;
+      otherAmount=total; paymentMode="split";
     } else if(mode.indexOf("cash")>=0){
       cashAmount=total; onlineAmount=0; paymentMode="cash";
     } else if(mode.indexOf("online")>=0||mode.indexOf("upi")>=0||mode.indexOf("card")>=0){
       cashAmount=0; onlineAmount=total; paymentMode="online";
     } else {
-      cashAmount=0; onlineAmount=0; otherAmount=total; paymentMode="unknown";
+      cashAmount=0; onlineAmount=0;
+      otherAmount=total; paymentMode="unknown";
     }
     /* Tip allocation: online first, up to the online amount; rest is cash.
        Unknown-mode bills keep their tip unallocated. */
     var onlineTip=0, cashTip=0, otherTip=0;
     if(!hasSplitFields&&(paymentMode==="unknown"||paymentMode==="split")) otherTip=tip;
-    else { onlineTip=Math.min(tip,onlineAmount); cashTip=Math.max(0,tip-onlineTip); }
+    else { onlineTip=Math.min(tip,onlineAmount);
+      cashTip=Math.min(Math.max(0,tip-onlineTip),cashAmount);
+      otherTip=Math.max(0,tip-onlineTip-cashTip); }
     return { id:str(b.id, str(pick(b,["no","number"]),"")),
       legacyNo:num(pick(b,["no","number","billNo"])),
       dailySeq:(num(b.dailySeq)>0?num(b.dailySeq):null),
@@ -468,8 +472,6 @@ function periodStats(bills, from, to){
     if(b.status!=="paid"||b.archived||!b.businessDate) return;
     var k=b.businessDate; if(k<from||k>to) return;
     s.total+=b.total; s.count+=1; s.tips+=b.tip||0;
-    /* Cash/online totals are the amounts actually kept each way, so a
-       split bill contributes to both; counts follow the same rule. */
     s.cash+=b.cashAmount||0; s.online+=b.onlineAmount||0; s.other+=b.otherAmount||0;
     if((b.cashAmount||0)>0) s.cashCount+=1;
     if((b.onlineAmount||0)>0) s.onlineCount+=1;
@@ -1022,10 +1024,10 @@ function renderReports(){
         right:rs(x.total)+" · "+x.count+" bills"};}),maxHour,true)+'</div>';
     if(r.dayList.length>1){
       h+='<h2 class="sec">Day-wise</h2><div class="card" style="margin-top:0;overflow-x:auto">'
-        +'<table class="days"><thead><tr><th>Day</th><th>Bills</th><th>Cash</th><th>Online</th><th>Tips</th><th>Total</th></tr></thead><tbody>'
+        +'<table class="days"><thead><tr><th>Day</th><th>Bills</th><th>Sales</th><th>Cash</th><th>Online</th><th>Tips</th></tr></thead><tbody>'
         +r.dayList.map(function(d){ return '<tr><td>'+esc(fmtDayKey(d.date,{weekday:"short",year:undefined}))
-          +'</td><td>'+d.count+'</td><td>'+rs(d.cash)+'</td><td>'+rs(d.online)
-          +'</td><td>'+rs(d.tips||0)+'</td><td><strong>'+rs(d.total)+'</strong></td></tr>'; }).join("")
+          +'</td><td>'+d.count+'</td><td><strong>'+rs(d.total)+'</strong></td><td>'+rs(d.cash||0)
+          +'</td><td>'+rs(d.online||0)+'</td><td>'+rs(d.tips||0)+'</td></tr>'; }).join("")
         +'</tbody></table></div>';
     }
     h+='<h2 class="sec">Bills in this period <span class="right">'+r.bills.length+'</span></h2>'
@@ -1125,8 +1127,8 @@ function buildExcel(d){
   if(d.cancelledCount>0) summary.push(["Cancelled bills (excluded)",d.cancelledCount]);
   summary.push([],["Best-selling items"],["Item","Qty","Amount (Rs)"]);
   d.bestItems.forEach(function(i){ summary.push([i.name,i.qty,i.amount]); });
-  summary.push([],["Day-wise"],["Date","Bills","Cash (Rs)","Online (Rs)","Tips (Rs)","Total (Rs)"]);
-  d.days.forEach(function(day){ summary.push([day.date,day.count,day.cash,day.online,day.tips||0,day.total]); });
+  summary.push([],["Day-wise"],["Date","Bills","Sales (Rs)","Cash (Rs)","Online (Rs)","Tips (Rs)"]);
+  d.days.forEach(function(day){ summary.push([day.date,day.count,day.total,day.cash||0,day.online||0,day.tips||0]); });
   var bills=[["Bill #","Business date","Order time","Paid date","Paid time","Table","Payment","Cash (Rs)","Online (Rs)",
     "Cash tendered (Rs)","Change returned (Rs)","Subtotal","Discount","GST","Round-off","Tip","Total"]];
   d.bills.forEach(function(b){ bills.push([b.number,
@@ -1192,7 +1194,8 @@ function buildPdf(d){
   d.bestItems.forEach(function(i){ lines.push("  "+i.name+" x"+i.qty+"  Rs "+i.amount); });
   lines.push("","Day-wise:");
   d.days.forEach(function(day){ lines.push("  "+fmtDayKey(day.date)+"  bills "+day.count
-    +"  cash Rs "+day.cash+"  online Rs "+day.online+"  tips Rs "+(day.tips||0)+"  total Rs "+day.total); });
+    +"  cash Rs "+day.cash+"  online Rs "+day.online+"  tips Rs "+(day.tips||0)
+    +"  sales Rs "+day.total); });
   lines.push("","Bills:");
   d.bills.forEach(function(b){
     var splitInfo="";
@@ -1272,11 +1275,13 @@ function renderAll(){
   }
   if(!state.fetchError && state.payload) state.hiddenBannerFor="";
   $("dashBanner").innerHTML=banner;
+  if(state.tab!=="reports") state.tab="live";
   $("tabLive").setAttribute("aria-selected", state.tab==="live"?"true":"false");
   $("tabReports").setAttribute("aria-selected", state.tab==="reports"?"true":"false");
   $("livePane").classList.toggle("hidden", state.tab!=="live");
   $("reportsPane").classList.toggle("hidden", state.tab!=="reports");
-  if(state.tab==="live") renderLive(); else renderReports();
+  if(state.tab==="live") renderLive();
+  else renderReports();
   $("footNote").innerHTML="View-only dashboard · times in IST"
     +(state.fetchedAt?" · last checked "+esc(fmtTime(state.fetchedAt)):"");
 }
