@@ -792,10 +792,11 @@ function renderLive(){
     h+='<div class="card empty">No parcel orders open right now.</div>';
   }
 
-  var recent=bills.slice(0,20);
-  h+='<h2 class="sec">Recent bills <span class="right">tap a bill for items</span></h2>';
+  var recent=bills.filter(function(b){
+    return b.paidAt!==null&&istKey(b.paidAt)===tk; }).slice(0,20);
+  h+='<h2 class="sec">Today\u2019s bills <span class="right">tap a bill for items</span></h2>';
   h+= recent.length ? recent.map(billCard).join("")
-    : '<div class="card empty"><div class="big">No bills yet</div><div>Bills from the shop will appear here as they are paid.</div></div>';
+    : '<div class="card empty"><div class="big">No bills today yet</div><div>Today\u2019s bills will appear here as they are paid. Use the date arrows above for previous days.</div></div>';
 
   h+=refreshFooterHtml();
   pane.innerHTML=h;
