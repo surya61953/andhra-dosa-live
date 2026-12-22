@@ -56,20 +56,21 @@ h1 .y{color:var(--yellow)}
 h2.sec{font-size:1.15rem;margin:26px 0 10px;display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 h2.sec .right{font-size:.85rem;font-weight:600;color:var(--dim)}
 .muted{color:var(--dim)} .small{font-size:.85rem} .tiny{font-size:.78rem}
-.hero-num{font-size:2.3rem;font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.hero-num{font-size:2.3rem;font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums;white-space:nowrap}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .stat{background:var(--surface-alt);border-radius:12px;padding:12px}
 .stat .k{font-size:.8rem;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:.04em}
-.stat .v{font-size:1.3rem;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums}
+.stat .v{font-size:1.3rem;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .stat .n{font-size:.82rem;color:var(--dim)}
 .tables{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
-@media(max-width:560px){.tables{grid-template-columns:1fr}.grid3{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.tables{grid-template-columns:minmax(0,1fr)}.grid3{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .tcard{background:var(--surface);border-radius:16px;padding:14px;box-shadow:var(--shadow);border-top:5px solid var(--border)}
 .tcard.occupied{border-top-color:var(--accent)}
 .tcard.billready{border-top-color:var(--yellow)}
 .thead{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.tname{font-weight:800;font-size:1.05rem}
+.tname{font-weight:800;font-size:1.05rem;min-width:0;overflow-wrap:anywhere}
+.thead .badge{flex:none}
 .badge{display:inline-flex;border-radius:999px;padding:4px 10px;font-size:.76rem;font-weight:700;white-space:nowrap}
 .badge.green{background:var(--green-bg);color:var(--green)}
 .badge.amber{background:var(--amber-bg);color:var(--amber)}
@@ -79,16 +80,21 @@ h2.sec .right{font-size:.85rem;font-weight:600;color:var(--dim)}
 @media(prefers-color-scheme:dark){.badge.purple{color:#c4b5fd}}
 ul.items{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:5px}
 ul.items li{display:flex;justify-content:space-between;gap:12px;font-size:.92rem}
-ul.items .amt{color:var(--dim);font-variant-numeric:tabular-nums;flex:none}
+ul.items .amt{color:var(--dim);font-variant-numeric:tabular-nums;flex:none;white-space:nowrap}
+ul.items li>*:first-child{min-width:0}
 .totals{margin-top:10px;display:grid;gap:4px;font-size:.9rem;color:var(--dim)}
 .totals .row{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
+.totals .row>*:last-child{white-space:nowrap;flex:none;text-align:right}
+.totals .row>*:first-child{min-width:0}
 .totals .grand{border-top:1px solid var(--border);padding-top:6px;font-weight:800;color:var(--text);font-size:1rem}
 details.bill{background:var(--surface);border-radius:14px;box-shadow:var(--shadow);margin-top:10px;overflow:hidden}
 details.bill summary{list-style:none;cursor:pointer;padding:13px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 details.bill summary::-webkit-details-marker{display:none}
 .bill .who{font-weight:700}
 .bill .when{color:var(--dim);font-size:.85rem}
-.bill .amt2{margin-left:auto;font-weight:800;font-variant-numeric:tabular-nums}
+.bill .amt2{margin-left:auto;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}
+.bill .who{min-width:0;overflow-wrap:anywhere}
+details.bill summary .badge{flex:none}
 .bill .body{padding:0 16px 14px;border-top:1px solid var(--border)}
 .banner{border-radius:14px;padding:13px 16px;margin-top:14px;font-size:.93rem;line-height:1.45}
 .banner.err{background:var(--red-bg);color:var(--red)}
@@ -97,7 +103,7 @@ details.bill summary::-webkit-details-marker{display:none}
 .banner.info{background:var(--surface-alt);color:var(--text)}
 label.fl{display:block;font-size:.92rem;font-weight:700;margin:16px 0 6px}
 input[type=text],input[type=url],input[type=password],input[type=date],textarea,select{
-  width:100%;border:1px solid var(--border);border-radius:12px;background:var(--surface);
+  width:100%;min-width:0;max-width:100%;border:1px solid var(--border);border-radius:12px;background:var(--surface);
   color:var(--text);padding:12px 14px;font-size:1rem;outline:none}
 input:focus,textarea:focus,select:focus{border-color:var(--accent)}
 textarea{resize:vertical;line-height:1.45}
@@ -109,31 +115,38 @@ textarea{resize:vertical;line-height:1.45}
 .btn.danger{background:var(--surface);color:var(--red);border:1.5px solid var(--red)}
 .btn[disabled]{opacity:.55;cursor:default}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+.pager{display:flex;align-items:center;gap:8px;margin:12px 0}
+.pager button{flex:none;white-space:nowrap;border:1px solid var(--border);background:var(--surface-alt);color:var(--accent);border-radius:999px;padding:9px 12px;font-weight:800;min-height:44px}
+.pager button[disabled]{opacity:.45}
+.pager .pglabel{flex:1;min-width:0;text-align:center;font-size:.85rem;font-weight:700;color:var(--dim)}
 .btnrow .btn{flex:1;min-width:140px}
 .seg{display:flex;background:var(--surface-alt);border-radius:999px;padding:4px;gap:4px;margin-top:16px}
 .seg button{flex:1;border:none;background:transparent;color:var(--dim);border-radius:999px;
   padding:9px 4px;font-weight:700;font-size:.92rem;min-height:42px}
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
-.live-date-nav{display:grid;grid-template-columns:auto minmax(150px,1fr) auto auto;gap:8px;
+.live-date-label{font-weight:800;font-size:1.02rem;line-height:1.25;text-align:center;
+  text-wrap:balance;margin-bottom:8px}
+.live-date-nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;
   align-items:center}
-.live-date-center{text-align:center;min-width:0}
-.live-date-label{font-weight:800;font-size:1.02rem;line-height:1.25}
-.live-date-center input[type=date]{margin-top:5px;padding:8px 10px;min-height:42px;text-align:center}
+.live-date-nav input[type=date]{min-width:0;width:100%;max-width:100%;
+  padding:8px 4px;min-height:42px;text-align:center;font-size:.95rem}
 .live-nav-btn{border:1px solid var(--border);background:var(--surface-alt);color:var(--accent);
-  border-radius:999px;padding:9px 15px;font-weight:800;min-height:44px;white-space:nowrap}
+  border-radius:999px;padding:9px 12px;font-weight:800;min-height:44px;white-space:nowrap;flex:none}
 @media(prefers-color-scheme:dark){.live-nav-btn{color:#c4b5fd}}
 .live-nav-btn[disabled],.btn[disabled]{opacity:.45;cursor:default}
 .btn.small{min-height:44px;padding:9px 16px}
 .banner.past{border-left:5px solid var(--yellow)}
 .banner .hidebtn{float:right;background:transparent;border:1px solid currentColor;border-radius:14px;padding:2px 10px;font-size:.8rem;font-weight:700;color:inherit;cursor:pointer;margin-left:10px}
 #freshNote .hidebtn{background:transparent;border:1px solid currentColor;border-radius:14px;padding:2px 10px;font-size:.8rem;font-weight:700;color:inherit;cursor:pointer;margin-left:10px}
-@media(max-width:560px){.live-date-nav{grid-template-columns:auto minmax(118px,1fr) auto}
+@media(max-width:560px){.live-date-nav{grid-template-columns:auto minmax(0,1fr) auto}
+  .live-nav-btn{padding:9px 10px}
   .live-today-btn{grid-column:1/-1;width:100%}}
 .periodnav{display:flex;align-items:center;gap:10px;margin-top:14px}
-.periodnav .lbl{flex:1;text-align:center;font-weight:800;font-size:1.02rem}
+.periodnav .lbl{flex:1;min-width:0;text-align:center;font-weight:800;font-size:1.02rem;text-wrap:balance}
 .navbtn{width:44px;height:44px;flex:none;border-radius:999px;border:1px solid var(--border);
   background:var(--surface);color:var(--text);font-size:1.2rem}
-.dates{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}
+.dates{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:6px}
+.dates input[type=date]{min-width:0;padding:10px 6px;font-size:.95rem}
 .bar-row{display:grid;grid-template-columns:minmax(90px,1.2fr) 2fr auto;gap:10px;align-items:center;
   padding:7px 0;font-size:.92rem}
 .bar-track{background:var(--surface-alt);border-radius:999px;height:12px;overflow:hidden}
@@ -152,7 +165,7 @@ table.days td{text-align:right;padding:8px 4px;border-top:1px solid var(--border
 footer{margin-top:34px;text-align:center;color:var(--dim);font-size:.82rem;line-height:1.5}
 .repsec{margin-top:14px;background:var(--surface);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
 .repsec>button{width:100%;display:flex;align-items:center;gap:8px;background:none;border:none;text-align:left;padding:15px 16px;font:inherit;font-size:1.05rem;font-weight:800;color:var(--text);cursor:pointer;min-height:52px}
-.repsec>button .sub{flex:1;font-size:.82rem;color:var(--dim);font-weight:600}
+.repsec>button .sub{flex:1;min-width:0;font-size:.82rem;color:var(--dim);font-weight:600}
 .repsec>button .chev{color:var(--accent);font-weight:800}
 .repbody{padding:0 16px 16px}
 .repbody h3{font-size:.95rem;margin:10px 0 4px;color:var(--accent)}
@@ -162,7 +175,7 @@ table.items th:nth-child(2),table.items td:nth-child(2){text-align:left}
 table.items td{text-align:right;padding:7px 4px;border-top:1px solid var(--border)}
 table.items tr.nosale{opacity:.55}
 .nosalebadge{display:inline-block;background:var(--surface-alt);color:var(--dim);border-radius:12px;padding:1px 7px;font-size:.72rem;font-weight:700;margin-left:6px}
-.headgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.headgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:14px}
 .hidden{display:none!important}
 code{background:var(--surface-alt);border-radius:6px;padding:1px 6px;font-size:.88em;word-break:break-all}
 </style>
@@ -256,6 +269,7 @@ var state = {
   fetchError: null, loading: false, tab: "live", liveDate: null,
   reportMode: "daily", reportAnchor: null, customFrom: null, customTo: null,
   repSec: {payments:true, items:true, patterns:false, bills:false, deleted:null}, repAllItems: false,
+  livePage: 1, livePageKey: "", repBillsPage: 1, repDeletedPage: 1, repPageKey: "",
   timer: null, tickTimer: null,
   hiddenBannerFor: "", hiddenNoteFor: ""
 };
@@ -265,6 +279,29 @@ var state = {
 function hideDashBanner(){ state.hiddenBannerFor=dashBannerKey(); renderAll(); }
 function dashBannerKey(){ return state.fetchError ? "err|"+state.fetchError : "waiting"; }
 function hideFreshNote(){ state.hiddenNoteFor=state._noteKey||""; updateFreshness(); }
+/* Bills pagination (v15): 10 per page everywhere bills are listed
+   (Live today + past dates, Reports Bills + Deleted). Totals always
+   cover the whole day/period. Page resets on date/period change. */
+var PAGE_SIZE=10;
+function paginate(list,page){ var total=list.length;
+  var pages=Math.max(1,Math.ceil(total/PAGE_SIZE));
+  var pg=Math.min(Math.max(1,page||1),pages);
+  return {items:list.slice((pg-1)*PAGE_SIZE,pg*PAGE_SIZE),page:pg,pages:pages,total:total}; }
+function pagerHtml(kind,pg){ if(pg.total<=PAGE_SIZE) return "";
+  return '<div class="pager"><button type="button" data-pager="'+kind+'" data-page="'+(pg.page-1)+'"'
+    +(pg.page<=1?' disabled':'')+' aria-label="Previous page">‹ Prev</button>'
+    +'<span class="pglabel">Page '+pg.page+' of '+pg.pages+' · '+pg.total+' bills</span>'
+    +'<button type="button" data-pager="'+kind+'" data-page="'+(pg.page+1)+'"'
+    +(pg.page>=pg.pages?' disabled':'')+' aria-label="Next page">Next ›</button></div>'; }
+function wirePager(){
+  document.querySelectorAll("button[data-pager]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var kind=b.getAttribute("data-pager"), n=Number(b.getAttribute("data-page"))||1;
+      if(kind==="live"){ state.livePage=n; renderLive(); }
+      else if(kind==="repBills"){ state.repBillsPage=n; renderReports(); }
+      else if(kind==="repDeleted"){ state.repDeletedPage=n; renderReports(); }
+    }); });
+}
 
 /* ---------- small helpers ---------- */
 function $(id){ return document.getElementById(id); }
@@ -458,6 +495,9 @@ function parseBills(p){
     var deleteReason=str(pick(b,["deleteReason","deletedReason","reason"]));
     var deleted=bool(b.deleted)||st.indexOf("delet")>=0||deletedAt!==null
       ||!!str(b.deleteReason)||!!str(b.deletedReason);
+    /* Test deletes are not tracked (v14): a deleted bill whose reason
+       is exactly "Test" is dropped entirely, even from older payloads. */
+    var testDeleted=deleted&&deleteReason.trim().toLowerCase()==="test";
     /* Split payment (APK v2.1): cashAmount is the net cash kept after
        change; cashTendered/changeReturned record the notes exchanged.
        Legacy bills have no split fields — derive from mode + total. */
@@ -547,7 +587,7 @@ function parseBills(p){
       onlineTip:onlineTip, cashTip:cashTip, otherTip:otherTip,
       paymentMode:paymentMode,
       paymentCorrections:parsePaymentCorrections(b.paymentCorrections),
-      deleted:deleted, deletedAt:deletedAt, deleteReason:deleteReason,
+      deleted:deleted, testDeleted:testDeleted, deletedAt:deletedAt, deleteReason:deleteReason,
       status: deleted ? "deleted"
         : st.indexOf("cancel")>=0 ? "cancelled"
         : (st==="paid"||st===""||st==="completed") ? "paid" : "other",
@@ -575,9 +615,17 @@ function parseBills(p){
       return ((closedAtOf(a)||0)-(closedAtOf(b)||0))
         || ((a.legacyNo||0)-(b.legacyNo||0))
         || String(a.id||"").localeCompare(String(b.id||"")); });
-    list.forEach(function(b,i){ b.seqDate=day; b.dailySeq=i+1; });
+    var retired=(p&&p.retiredBillSeq&&Array.isArray(p.retiredBillSeq[day]))
+      ? p.retiredBillSeq[day] : [];
+    var nextSeq=0;
+    list.forEach(function(b){ nextSeq++;
+      while(retired.indexOf(nextSeq)>=0) nextSeq++;
+      b.seqDate=day; b.dailySeq=nextSeq; });
   });
   bills.forEach(function(b){ if(b.dailySeq) b.number=String(b.dailySeq); });
+  /* Drop Test-deleted bills only after numbering, so later bills keep
+     their numbers (gap stays, nothing renumbers). */
+  bills=bills.filter(function(b){ return !b.testDeleted; });
   /* Paid date desc, then daily number desc: each day reads in clean
      paid-time sequence, latest paid first. */
   return bills.sort(function(a,b){
@@ -905,14 +953,13 @@ function syncLiveChrome(){
 }
 function liveDateNavHtml(sel, tk){
   var isToday=sel===tk;
-  return '<div class="card" style="padding:12px"><div class="live-date-nav" '
-    +'aria-label="Choose a day to view">'
+  return '<div class="card" style="padding:12px">'
+    +'<div class="live-date-label">'+esc(liveDateTitle(sel,tk))+'</div>'
+    +'<div class="live-date-nav" aria-label="Choose a day to view">'
     +'<button type="button" class="live-nav-btn" id="livePrevDate" '
     +'aria-label="Previous day">‹ Prev</button>'
-    +'<div class="live-date-center"><div class="live-date-label">'
-    +esc(liveDateTitle(sel,tk))+'</div>'
     +'<input type="date" id="liveDatePicker" aria-label="Pick a date" max="'+esc(tk)
-    +'" value="'+esc(sel)+'"></div>'
+    +'" value="'+esc(sel)+'">'
     +'<button type="button" class="live-nav-btn" id="liveNextDate" '
     +'aria-label="Next day"'+(isToday?' disabled':'')+'>Next ›</button>'
     +'<button type="button" class="btn ghost small live-today-btn" id="liveTodayDate"'
@@ -970,6 +1017,7 @@ function wireRefreshButton(){
 function renderLive(){
   var pane=$("livePane");
   var tk=todayKey(), sel=selectedLiveDate(), isToday=sel===tk;
+  if(state.livePageKey!==sel){ state.livePageKey=sel; state.livePage=1; }
   syncLiveChrome();
   if(!state.payload){
     pane.innerHTML=liveDateNavHtml(sel,tk)
@@ -1011,7 +1059,8 @@ function renderLive(){
         +day.splitCount+' split bill'+(day.splitCount===1?'':'s'));
     ph+='<h2 class="sec">Bills on '+esc(fmtDayKey(sel,{weekday:"short"}))
       +' <span class="right">tap a bill for items</span></h2>';
-    ph+=dayBills.length ? dayBills.map(billCard).join("")
+    var dayPg=paginate(dayBills,state.livePage); state.livePage=dayPg.page;
+    ph+=dayBills.length ? dayPg.items.map(billCard).join("")+pagerHtml("live",dayPg)
       : '<div class="card empty"><div class="big">No bills on '
         +esc(fmtDayKey(sel))+'</div><div>'
         +(earliest&&sel<earliest
@@ -1020,7 +1069,7 @@ function renderLive(){
         +'</div></div>';
     ph+=refreshFooterHtml();
     pane.innerHTML=ph;
-    wireLiveDateNav();
+    wireLiveDateNav(); wirePager();
     wireRefreshButton();
     return;
   }
@@ -1075,14 +1124,15 @@ function renderLive(){
     h+='<div class="card empty">No parcel orders open right now.</div>';
   }
 
-  var recent=bills.filter(function(b){ return b.businessDate===tk&&!b.deleted; }).slice(0,20);
+  var recent=bills.filter(function(b){ return b.businessDate===tk&&!b.deleted; });
+  var livePg=paginate(recent,state.livePage); state.livePage=livePg.page;
   h+='<h2 class="sec">Today\u2019s bills <span class="right">tap a bill for items</span></h2>';
-  h+= recent.length ? recent.map(billCard).join("")
+  h+= recent.length ? livePg.items.map(billCard).join("")+pagerHtml("live",livePg)
     : '<div class="card empty"><div class="big">No bills today yet</div><div>Today\u2019s bills will appear here as they are paid. Use the date arrows above for previous days.</div></div>';
 
   h+=refreshFooterHtml();
   pane.innerHTML=h;
-  wireLiveDateNav();
+  wireLiveDateNav(); wirePager();
   wireRefreshButton();
 }
 
@@ -1182,6 +1232,8 @@ function barRows(rows, max, yellow){
 }
 function renderReports(){
   var pane=$("reportsPane");
+  var repKey=state.reportMode+"|"+(state.reportAnchor||"")+"|"+(state.customFrom||"")+"|"+(state.customTo||"");
+  if(state.repPageKey!==repKey){ state.repPageKey=repKey; state.repBillsPage=1; state.repDeletedPage=1; }
   var modes=[["daily","Daily"],["weekly","Weekly"],["monthly","Monthly"],["custom","Custom"]];
   var h='<div class="seg" role="group" aria-label="Report period">'+modes.map(function(m){
     return '<button data-mode="'+m[0]+'" aria-pressed="'+(state.reportMode===m[0])+'">'+m[1]+'</button>';
@@ -1204,7 +1256,7 @@ function renderReports(){
     h+='<div class="card empty"><div class="big">'
       +(state.loading?'Loading shop data…':'No shop data yet')+'</div>'
       +'<div>Reports appear once the shop phone has synced bills.</div></div>';
-    pane.innerHTML=h; wireReportControls(); return;
+    pane.innerHTML=h; wireReportControls(); wirePager(); return;
   }
 
   var r=buildReport();
@@ -1293,8 +1345,10 @@ function renderReports(){
       :'<p class="muted small">No sales in this period.</p>');
   h+=repSection("patterns","Patterns","Busiest hours · day-wise",patternsBody);
 
+  var repPg=paginate(r.bills,state.repBillsPage); state.repBillsPage=repPg.page;
+  var delPg=paginate(r.deletedBills,state.repDeletedPage); state.repDeletedPage=delPg.page;
   h+=repSection("bills","Bills",r.bills.length+" in this period",
-    r.bills.length?r.bills.map(billCard).join("")
+    r.bills.length?repPg.items.map(billCard).join("")+pagerHtml("repBills",repPg)
       :'<p class="muted small">No bills in this period. Try a different date range.</p>');
 
   h+=repSection("deleted","Deleted bills",
@@ -1303,7 +1357,7 @@ function renderReports(){
       ?'<p class="muted small" style="margin:0 0 4px">Read-only audit list — these bills are '
         +'excluded from sales, cash/online, items and tips above. A bill paid in an earlier '
         +'period but deleted in this one is listed here too.</p>'
-        +r.deletedBills.map(deletedBillCard).join("")
+        +delPg.items.map(deletedBillCard).join("")+pagerHtml("repDeleted",delPg)
       :'<p class="muted small">No deleted bills in this period.</p>'),
     r.deletedCount>0);
 
