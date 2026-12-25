@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Andhra Dosa owner dashboard v13 · 2026-12-22 · overpayment refund net/gross accounting (read-only) -->
+<!-- Andhra Dosa owner dashboard v16 · 2026-12-25 · move/merge table history notes (read-only) -->
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -399,6 +399,38 @@ function orderTotals(o, items, settings){
   return {subtotal:subtotal, discount:discount, gst:gst, tip:tip,
     total: items.length>0 ? computed : num(o.total, computed)};
 }
+/* Move / merge history (v16, APK v4.0): an open order or bill may
+   carry history [{type:"move",from,to,at} |
+   {type:"merge",from,sourceTotal,at}] when staff moved a whole order
+   to a free table/parcel or merged it into an occupied one. Display
+   and export audit only — totals always come from the order/bill
+   figures as-is. Legacy payloads have no history field and render
+   exactly as before. */
+function parseHistory(v){
+  return arr(v).map(function(entry){ var h=rec(entry);
+    var type=str(h.type).toLowerCase();
+    return { type:(type==="merge"?"merge":"move"),
+      from:str(h.from), to:str(h.to),
+      sourceTotal:(h.sourceTotal===undefined||h.sourceTotal===null)
+        ?null:num(h.sourceTotal),
+      at:ts(pick(h,["at","time","timestamp"])) };
+  }).filter(function(h){ return !!h.from; }); }
+function historyShortText(list){
+  return arr(list).map(function(h){
+    return (h.type==="merge"?"Merged from ":"Moved from ")+h.from;
+  }).join(" \u00b7 "); }
+function historyLineText(h, plain){
+  function money(n){ return plain?("Rs "+n):rs(n); }
+  var dot=plain?" - ":" \u00b7 ";
+  var base=h.type==="merge"
+    ? "Merged from "+h.from
+      +(h.sourceTotal!==null&&h.sourceTotal!==undefined
+        ?" ("+money(h.sourceTotal)+")":"")
+    : "Moved from "+h.from+(h.to?" to "+h.to:"");
+  return base+(h.at?dot+fmtDateTime(h.at)+" IST":""); }
+function historyExportText(list, plain){
+  return arr(list).map(function(h){ return historyLineText(h, plain); })
+    .join("; "); }
 function parseOrders(p, settings){
   var raw=p.orders;
   var list=Array.isArray(raw) ? raw : Object.keys(rec(raw)).map(function(k){return raw[k];});
@@ -419,6 +451,7 @@ function parseOrders(p, settings){
         ||validDayKeyStr(o.businessDate)||validDayKeyStr(o.seqDate)
         ||(ts(pick(o,["createdAt","openedAt","startedAt","ts"]))
           ?istKey(ts(pick(o,["createdAt","openedAt","startedAt","ts"]))):null),
+      history:parseHistory(o.history),
       createdAt:ts(pick(o,["createdAt","openedAt","startedAt","ts"])) };
   }).filter(function(o){ return o.itemCount>0 || o.total>0 || o.status==="billready"; });
 }
@@ -587,6 +620,7 @@ function parseBills(p){
       onlineTip:onlineTip, cashTip:cashTip, otherTip:otherTip,
       paymentMode:paymentMode,
       paymentCorrections:parsePaymentCorrections(b.paymentCorrections),
+      history:parseHistory(b.history),
       deleted:deleted, testDeleted:testDeleted, deletedAt:deletedAt, deleteReason:deleteReason,
       status: deleted ? "deleted"
         : st.indexOf("cancel")>=0 ? "cancelled"
@@ -830,6 +864,13 @@ function correctionLines(b){
     return '<p class="muted small" style="margin:8px 0 0;font-weight:700">'
       +esc(paymentCorrectionText(c))+'</p>'; }).join("");
 }
+function historyLines(b){
+  var list=arr(b.history);
+  if(!list.length) return "";
+  return list.map(function(h){
+    return '<p class="muted small" style="margin:8px 0 0;font-weight:700">'
+      +esc(historyLineText(h))+'</p>'; }).join("");
+}
 function billCard(b){
   return '<details class="bill"><summary>'
     +'<span class="who">#'+esc(b.number)+' · '+esc(b.label)+'</span>'
@@ -845,7 +886,7 @@ function billCard(b){
       +(b.paidAt?' · '+(b.status==="cancelled"?"Cancelled ":"Paid ")
         +esc(fmtDateTime(b.paidAt)):'')
       +'</p>'
-    +itemLines(b.items)+totalLines(b)+paymentLines(b)+correctionLines(b)+'</div></details>';
+    +itemLines(b.items)+totalLines(b)+paymentLines(b)+correctionLines(b)+historyLines(b)+'</div></details>';
 }
 function paymentModeLabel(b, plain){
   function money(n){ return plain?("Rs "+n):rs(n); }
@@ -879,7 +920,7 @@ function deletedBillCard(b){
       +'First item '+esc(fmtDateTime(orderStartAt(b)))
       +(b.paidAt?' · Paid '+esc(fmtDateTime(b.paidAt)):'')
       +' · Excluded from all sales totals.</p>'
-    +itemLines(b.items)+totalLines(b)+paymentLines(b)+correctionLines(b)+'</div></details>';
+    +itemLines(b.items)+totalLines(b)+paymentLines(b)+correctionLines(b)+historyLines(b)+'</div></details>';
 }
 function orderCard(title, o, cls){
   var prevDay=o.businessDate&&o.businessDate<todayKey()
@@ -892,6 +933,9 @@ function orderCard(title, o, cls){
     +(o.dailySeq?' · Order #'+esc(o.dailySeq):'')+'</span>'+badge+'</div>'
     +(prevDay?'<p class="muted small" style="margin:8px 0 0;font-weight:700">'
       +esc(prevDay)+' — final bill number and sales day are set when it is paid.</p>':'')
+    +(historyShortText(o.history)
+      ?'<p class="muted small" style="margin:8px 0 0;font-weight:700">'
+        +esc(historyShortText(o.history))+'</p>':'')
     +itemLines(o.items)+totalLines(o)+'</div>';
 }
 
@@ -1483,7 +1527,7 @@ function buildExcel(d){
   var bills=[["Bill #","Business date","Order time","Paid date","Paid time","Table","Payment","Cash (Rs)","Online (Rs)",
     "Cash tendered (Rs)","Change returned (Rs)","Amount received (Rs)","Received mode",
     "Refund amount (Rs)","Refund mode","Net cash (Rs)","Net online (Rs)",
-    "Subtotal","Discount","GST","Round-off","Tip","Total","Payment corrections"]];
+    "Subtotal","Discount","GST","Round-off","Tip","Total","Payment corrections","Moved / merged"]];
   d.bills.forEach(function(b){ bills.push([b.number,
     b.businessDate||"", orderStartAt(b)?istTimeFmt.format(new Date(orderStartAt(b))):"",
     b.paidAt?istKey(b.paidAt):"", b.paidAt?istTimeFmt.format(new Date(b.paidAt)):"",
@@ -1493,20 +1537,22 @@ function buildExcel(d){
     b.amountReceived||0,b.receivedMode||"",b.refundAmount||0,b.refundMode||"",
     b.netCash||0,b.netOnline||0,
     b.subtotal,b.discount,b.gst,b.roundOff,b.tip||0,b.total,
-    arr(b.paymentCorrections).map(function(c){ return paymentCorrectionText(c); }).join("; ")]); });
+    arr(b.paymentCorrections).map(function(c){ return paymentCorrectionText(c); }).join("; "),
+    historyExportText(b.history)]); });
   var items=[["Bill #","Business date","Item","Qty","Price","Amount"]];
   d.bills.forEach(function(b){ b.items.forEach(function(i){
     items.push([b.number,b.businessDate||"",i.name,i.qty,i.price,i.amount]); }); });
   var deleted=[["Bill #","Bill date","Table","Total (Rs)","Payment mode","Cash (Rs)","Online (Rs)",
     "Amount received (Rs)","Received mode","Refund amount (Rs)","Refund mode",
-    "Tip (Rs)","Items","Deleted at (IST)","Delete reason","Payment corrections"]];
+    "Tip (Rs)","Items","Deleted at (IST)","Delete reason","Payment corrections","Moved / merged"]];
   arr(d.deletedBills).forEach(function(b){ deleted.push([b.number,b.businessDate||"",b.label,b.total,
     paymentModeLabel(b,true),b.cashAmount||0,b.onlineAmount||0,
     b.amountReceived||0,b.receivedMode||"",b.refundAmount||0,b.refundMode||"",
     b.tip||0,itemsSummary(b.items),
     b.deletedAt?istKey(b.deletedAt)+" "+istTimeFmt.format(new Date(b.deletedAt))+" IST":"",
     b.deleteReason||"",
-    arr(b.paymentCorrections).map(function(c){ return paymentCorrectionText(c); }).join("; ")]); });
+    arr(b.paymentCorrections).map(function(c){ return paymentCorrectionText(c); }).join("; "),
+    historyExportText(b.history)]); });
   var files=[
     ["[Content_Types].xml",'<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
     ["_rels/.rels",'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
@@ -1590,7 +1636,9 @@ function buildPdf(d){
     +(orderStartedLabel(b)?" ("+orderStartedLabel(b).toLowerCase()+")":"")
     +" "+b.label+" "+b.paymentMode+" Rs "+b.total+splitInfo+(b.tip>0?" (tip Rs "+b.tip+")":""));
     arr(b.paymentCorrections).forEach(function(c){
-      lines.push("    "+paymentCorrectionText(c,true)); }); });
+      lines.push("    "+paymentCorrectionText(c,true)); });
+    arr(b.history).forEach(function(h){
+      lines.push("    "+historyLineText(h,true)); }); });
   lines.push("","Deleted bills (excluded from totals): "+arr(d.deletedBills).length);
   arr(d.deletedBills).forEach(function(b){
     lines.push("  #"+b.number+" "
@@ -1602,7 +1650,9 @@ function buildPdf(d){
     lines.push("    Deleted: "+(b.deletedAt
         ?fmtDayKey(istKey(b.deletedAt))+" "+istTimeFmt.format(new Date(b.deletedAt))+" IST"
         :"time not recorded")
-      +"  Reason: "+(b.deleteReason||"No reason recorded")); });
+      +"  Reason: "+(b.deleteReason||"No reason recorded"));
+    arr(b.history).forEach(function(h){
+      lines.push("    "+historyLineText(h,true)); }); });
   return {filename:"andhra-dosa-report-"+d.from+"-to-"+d.to+".pdf",
     blob:new Blob([pdfFromLines(lines).buffer],{type:"application/pdf"})};
 }
